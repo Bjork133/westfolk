@@ -97,6 +97,18 @@ pub fn show(
         );
 
         ui.add_space(24.0);
+        row(ui, theme, tr(lang, Text::Volume), |ui| {
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut settings.volume)
+                        .range(0.0..=1.0)
+                        .speed(0.02)
+                        .max_decimals(2),
+                )
+                .changed();
+        });
+
+        ui.add_space(24.0);
         ui.label(
             RichText::new(tr(lang, Text::Taste))
                 .size(theme::FONT_BODY)

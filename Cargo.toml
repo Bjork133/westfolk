@@ -20,6 +20,7 @@ publish = false
 [workspace.dependencies]
 westfolk-core = { path = "crates/core" }
 westfolk-gfx = { path = "crates/gfx" }
+westfolk-snd = { path = "crates/snd" }
 westfolk-sim = { path = "crates/sim" }
 westfolk-db = { path = "crates/db" }
 westfolk-ui = { path = "crates/ui" }
@@ -38,6 +39,7 @@ blake3 = "1.8"
 getrandom = "0.3"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
+cpal = "0.18"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde_json = "1"
 

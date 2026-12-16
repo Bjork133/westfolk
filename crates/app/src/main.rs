@@ -1,8 +1,11 @@
 //! westfolk — оффлайн-мир видео, который живёт из одного зерна.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use eframe::egui;
 use eframe::wgpu;
-use westfolk_core::{Settings, VideoParams, WorldSeed};
+use westfolk_core::{Key, Settings, SoundRecipe, VideoParams, WorldSeed};
 use westfolk_db::{Db, InteractionState, World, default_db_path};
 use westfolk_gfx::FrameOptions;
 use westfolk_sim::feed::{FeedEntry, materialize};
@@ -144,6 +147,9 @@ struct Westfolk {
     interactions: Option<(i64, InteractionState)>,
     sheet: Option<CommentsSheet>,
     last_viewed: Option<i64>,
+    audio: Option<westfolk_snd::Engine>,
+    sound_cache: HashMap<String, Arc<Vec<f32>>>,
+    current_sound: Option<String>,
 }
 
 impl Westfolk {
@@ -186,6 +192,17 @@ impl Westfolk {
 
         let user_id = db.ensure_user("я", world.epoch).unwrap_or(0);
 
+        let audio = match westfolk_snd::Engine::new() {
+            Ok(engine) => {
+                engine.set_volume(settings.volume);
+                Some(engine)
+            }
+            Err(err) => {
+                eprintln!("westfolk: звук недоступен: {err}");
+                None
+            }
+        };
+
         Self {
             shell: Shell::new(),
             settings,
@@ -198,7 +215,39 @@ impl Westfolk {
             interactions: None,
             sheet: None,
             last_viewed: None,
+            audio,
+            sound_cache: HashMap::new(),
+            current_sound: None,
         }
+    }
+
+    /// Включает звук текущего видео, если он ещё не играет.
+    fn ensure_sound(&mut self, entry: &FeedEntry) {
+        if self.current_sound.as_deref() == Some(entry.sound_key.as_str()) {
+            return;
+        }
+        let buffer = self.sound_buffer(&entry.sound_key);
+        if let Some(audio) = &self.audio {
+            audio.set_volume(self.settings.volume);
+            audio.play(buffer);
+        }
+        self.current_sound = Some(entry.sound_key.clone());
+    }
+
+    fn sound_buffer(&mut self, hex: &str) -> Arc<Vec<f32>> {
+        if let Some(buffer) = self.sound_cache.get(hex) {
+            return Arc::clone(buffer);
+        }
+        let Ok(key) = Key::from_hex(hex) else {
+            return Arc::new(Vec::new());
+        };
+        let recipe = SoundRecipe::from_key(&key);
+        let buffer = Arc::new(westfolk_snd::render(&recipe, westfolk_snd::SAMPLE_RATE));
+        if self.sound_cache.len() >= 8 {
+            self.sound_cache.clear();
+        }
+        self.sound_cache.insert(hex.to_owned(), Arc::clone(&buffer));
+        buffer
     }
 
     fn reload_feed(&mut self) {
@@ -315,6 +364,8 @@ impl eframe::App for Westfolk {
         let mut feed_frame = None;
 
         if let (Some(render_state), Some(entry)) = (frame.wgpu_render_state(), entry.as_ref()) {
+            self.ensure_sound(entry);
+
             if self.last_viewed != Some(entry.video_id) {
                 if let Err(err) = self.db.record_view(entry.video_id, 0) {
                     eprintln!("westfolk: просмотр не записался: {err}");
@@ -352,6 +403,8 @@ impl eframe::App for Westfolk {
                     saved: state.saved,
                     following: state.following,
                     progress: time / duration,
+                    sound_name: entry.sound_name.clone(),
+                    disc_angle: now as f32 * 1.6,
                     avatar: avatar_color(&entry.author_key),
                 });
             }
@@ -388,6 +441,9 @@ impl eframe::App for Westfolk {
             match self.db.save_settings(&self.settings) {
                 Ok(saved) => {
                     self.settings = saved;
+                    if let Some(audio) = &self.audio {
+                        audio.set_volume(self.settings.volume);
+                    }
                     self.reload_feed();
                 }
                 Err(err) => eprintln!("westfolk: настройки не сохранились: {err}"),

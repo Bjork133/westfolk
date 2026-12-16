@@ -162,7 +162,7 @@ fn rail(ui: &mut Ui, theme: &Theme, frame: &FeedFrame, rect: Rect) -> Option<Fee
         action = Some(FeedAction::Follow);
     }
 
-    // Диск звука: звук подключается отдельной фазой.
+    // Диск звука: вращается вместе с проигрыванием.
     let disc_center = pos2(x, bottom);
     ui.painter()
         .circle_filled(disc_center, 21.0, theme.surface_raised);
@@ -171,8 +171,19 @@ fn rail(ui: &mut Ui, theme: &Theme, frame: &FeedFrame, rect: Rect) -> Option<Fee
         21.0,
         Stroke::new(1.0, Color32::from_white_alpha(120)),
     );
+    for index in 0..3 {
+        let angle = frame.disc_angle + index as f32 * std::f32::consts::TAU / 3.0;
+        ui.painter().circle_filled(
+            pos2(
+                disc_center.x + angle.cos() * 13.0,
+                disc_center.y + angle.sin() * 13.0,
+            ),
+            2.4,
+            Color32::from_white_alpha(170),
+        );
+    }
     ui.painter()
-        .circle_filled(disc_center, 6.0, Color32::from_white_alpha(200));
+        .circle_filled(disc_center, 6.0, Color32::from_white_alpha(210));
 
     action
 }
@@ -180,7 +191,18 @@ fn rail(ui: &mut Ui, theme: &Theme, frame: &FeedFrame, rect: Rect) -> Option<Fee
 fn caption(ui: &mut Ui, theme: &Theme, lang: Lang, frame: &FeedFrame, rect: Rect) {
     let left = rect.min.x + 14.0;
     let max_width = (rect.width() - 80.0).max(120.0);
-    let mut y = rect.max.y - 30.0;
+    let mut y = rect.max.y - 16.0;
+
+    let sound_line = format!("{} · {}", tr(lang, Text::Sound), frame.sound_name);
+    let sound_galley = ui.painter().layout(
+        sound_line,
+        theme::Theme::font(theme::FONT_SMALL),
+        theme.text_dim,
+        max_width,
+    );
+    y -= sound_galley.size().y;
+    ui.painter()
+        .galley(pos2(left, y), sound_galley.clone(), theme.text_dim);
 
     let author_line = format!(
         "@{}  ·  {} · {} c",
@@ -194,7 +216,7 @@ fn caption(ui: &mut Ui, theme: &Theme, lang: Lang, frame: &FeedFrame, rect: Rect
         theme.text,
         max_width,
     );
-    y -= author_galley.size().y;
+    y -= author_galley.size().y + 4.0;
     ui.painter()
         .galley(pos2(left, y), author_galley.clone(), theme.text);
 

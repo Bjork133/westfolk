@@ -11,6 +11,7 @@ description = "Бинарь westfolk: окно, цикл событий, свя�
 westfolk-core.workspace = true
 westfolk-db.workspace = true
 westfolk-gfx.workspace = true
+westfolk-snd.workspace = true
 westfolk-sim.workspace = true
 westfolk-ui.workspace = true
 eframe.workspace = true

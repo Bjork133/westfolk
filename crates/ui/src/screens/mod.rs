@@ -18,6 +18,9 @@ pub struct FeedFrame {
     pub following: bool,
     /// Прогресс внутри видео, 0..1.
     pub progress: f32,
+    /// Имя звука и угол поворота диска.
+    pub sound_name: String,
+    pub disc_angle: f32,
     /// Цвет аватарки, пока авторы не генерируют настоящие.
     pub avatar: [u8; 3],
 }

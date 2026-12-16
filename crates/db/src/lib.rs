@@ -22,6 +22,7 @@ const SETTING_TASTE: &str = "taste";
 const SETTING_ALPHABETS: &str = "alphabets";
 const SETTING_LANG: &str = "lang";
 const SETTING_SMOOTHNESS: &str = "smoothness";
+const SETTING_VOLUME: &str = "volume";
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
@@ -125,6 +126,7 @@ impl Db {
             smoothness: self
                 .setting(SETTING_SMOOTHNESS)?
                 .unwrap_or(defaults.smoothness),
+            volume: self.setting(SETTING_VOLUME)?.unwrap_or(defaults.volume),
         };
         Ok(settings.sanitized())
     }
@@ -148,6 +150,7 @@ impl Db {
                 SETTING_SMOOTHNESS,
                 serde_json::to_string(&settings.smoothness)?,
             ),
+            (SETTING_VOLUME, serde_json::to_string(&settings.volume)?),
         ] {
             tx.execute(
                 "INSERT INTO settings(key, value) VALUES (?1, ?2)
@@ -599,6 +602,7 @@ mod tests {
             alphabets: Alphabets { ru: 1.0, en: 3.0 },
             lang: LangPref::Ru,
             smoothness: 0.9,
+            volume: 0.4,
         };
         let saved = db.save_settings(&wanted).expect("сохраняются");
         assert!((saved.alphabets.ru - 0.25).abs() < 1e-6);

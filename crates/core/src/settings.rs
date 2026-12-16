@@ -124,6 +124,8 @@ pub struct Settings {
     /// Гладкость картинки: чем выше, тем меньше разброс цвета между соседними
     /// пикселями. Применяется при рендере, а не при выводе ключей.
     pub smoothness: f32,
+    /// Громкость звука, 0..1.
+    pub volume: f32,
 }
 
 impl Default for Settings {
@@ -135,6 +137,7 @@ impl Default for Settings {
             alphabets: Alphabets::default(),
             lang: LangPref::Auto,
             smoothness: 0.5,
+            volume: 0.7,
         }
     }
 }
@@ -153,6 +156,7 @@ impl Settings {
         self.taste = self.taste.sanitized();
         self.alphabets = self.alphabets.normalized();
         self.smoothness = self.smoothness.clamp(0.0, 1.0);
+        self.volume = self.volume.clamp(0.0, 1.0);
         self
     }
 }
@@ -170,6 +174,7 @@ mod tests {
         assert_eq!(settings.alphabets, Alphabets::default());
         assert_eq!(settings.lang, LangPref::Auto);
         assert!((settings.smoothness - 0.5).abs() < 1e-6);
+        assert!((settings.volume - 0.7).abs() < 1e-6);
     }
 
     #[test]
@@ -181,6 +186,7 @@ mod tests {
             alphabets: Alphabets { ru: -1.0, en: 0.0 },
             lang: LangPref::Ru,
             smoothness: 2.5,
+            volume: -1.0,
         }
         .sanitized();
         assert_eq!(broken.n_active, 1);
@@ -188,6 +194,7 @@ mod tests {
         assert_eq!(broken.taste, TastePoint { x: 1.0, y: 0.0 });
         assert_eq!(broken.alphabets, Alphabets::default());
         assert!((broken.smoothness - 1.0).abs() < 1e-6);
+        assert!((broken.volume - 0.0).abs() < 1e-6);
     }
 
     #[test]

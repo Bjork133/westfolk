@@ -25,6 +25,9 @@ pub struct FeedEntry {
     pub author_key: String,
     pub params: VideoParams,
     pub caption: String,
+    /// Ключ звука этого видео (hex) и его вавилонское имя.
+    pub sound_key: String,
+    pub sound_name: String,
 }
 
 fn content_type_name(content_type: ContentType) -> &'static str {
@@ -145,6 +148,8 @@ pub fn feed(db: &Db, settings: &Settings, limit: u32) -> Result<Vec<FeedEntry>, 
             let params: VideoParams = serde_json::from_str(&video.params_json).ok()?;
             let base = taste_weight(settings, params.theme).max(0.02);
             let score = base * (0.6 + jitter(&video.video_key) * 0.8);
+            let sound = child_key(&Key::from_hex(&video.video_key).ok()?, b"sound");
+            let sound_name = text::sound_name(&sound, settings.alphabets);
             Some((
                 score,
                 FeedEntry {
@@ -154,6 +159,8 @@ pub fn feed(db: &Db, settings: &Settings, limit: u32) -> Result<Vec<FeedEntry>, 
                     author_key: author.author_key.unwrap_or_default(),
                     params,
                     caption: video.caption,
+                    sound_key: sound.to_hex(),
+                    sound_name,
                 },
             ))
         })

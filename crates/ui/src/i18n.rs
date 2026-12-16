@@ -88,6 +88,8 @@ pub enum Text {
     NoComments,
     CommentHint,
     Send,
+    Volume,
+    Sound,
 }
 
 /// Подпись темы генератора.
@@ -235,6 +237,14 @@ pub fn tr(lang: Lang, key: Text) -> &'static str {
         Text::Send => match lang {
             Lang::Ru => "Отправить",
             Lang::En => "Send",
+        },
+        Text::Volume => match lang {
+            Lang::Ru => "Громкость",
+            Lang::En => "Volume",
+        },
+        Text::Sound => match lang {
+            Lang::Ru => "Звук",
+            Lang::En => "Sound",
         },
     }
 }
