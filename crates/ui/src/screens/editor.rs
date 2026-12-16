@@ -21,6 +21,8 @@ pub struct EditorState {
     pub layers: Vec<Layer>,
     pub selected: usize,
     pub sound: SoundRecipe,
+    /// Правки применяются ко второму ключу слоя, если он есть.
+    pub edit_end: bool,
 }
 
 impl EditorState {
@@ -30,6 +32,7 @@ impl EditorState {
             layers: vec![Layer::new(params, 1.0)],
             selected: 0,
             sound,
+            edit_end: false,
         }
     }
 
@@ -79,6 +82,7 @@ pub fn show(
 
         ui.add_space(6.0);
         let mut remove_after = None;
+        let mut edit_end_local = state.edit_end;
         if let Some(layer) = state.selected_mut() {
             slider(
                 ui,
@@ -145,10 +149,27 @@ pub fn show(
                 layer.fade_ms = (fade * 1000.0).max(0.0) as u32;
             }
 
+            let mut end_on = layer.end_params.is_some();
+            if ui.checkbox(&mut end_on, tr(lang, Text::EndKey)).changed() {
+                layer.end_params = if end_on { Some(layer.params) } else { None };
+                if !end_on {
+                    edit_end_local = false;
+                }
+            }
+            if layer.end_params.is_some() {
+                ui.checkbox(&mut edit_end_local, tr(lang, Text::EditEnd));
+            }
+            let use_end = edit_end_local && layer.end_params.is_some();
+            let params: &mut VideoParams = if use_end {
+                layer.end_params.as_mut().expect("ключ конца есть")
+            } else {
+                &mut layer.params
+            };
+
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 for candidate in westfolk_core::Theme::ALL {
-                    let selected = layer.params.theme == candidate;
+                    let selected = params.theme == candidate;
                     let button = egui::Button::new(
                         RichText::new(tr(lang, theme_text(candidate)))
                             .size(theme::FONT_SMALL)
@@ -157,13 +178,12 @@ pub fn show(
                     .fill(if selected { theme.text } else { theme.surface })
                     .corner_radius(theme::RADIUS_PILL);
                     if ui.add(button).clicked() {
-                        layer.params.theme = candidate;
+                        params.theme = candidate;
                     }
                 }
             });
 
             ui.add_space(6.0);
-            let params = &mut layer.params;
             slider(
                 ui,
                 theme,
@@ -212,6 +232,7 @@ pub fn show(
                 remove_after = Some(state.selected);
             }
         }
+        state.edit_end = edit_end_local;
         if let Some(index) = remove_after {
             state.layers.remove(index);
             state.selected = state.selected.min(state.layers.len().saturating_sub(1));

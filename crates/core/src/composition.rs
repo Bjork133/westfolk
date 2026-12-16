@@ -24,6 +24,9 @@ pub struct Layer {
     /// Длительность плавного появления и исчезновения.
     #[serde(default)]
     pub fade_ms: u32,
+    /// Второй ключ: к нему параметры плавно переходят за окно видимости.
+    #[serde(default)]
+    pub end_params: Option<VideoParams>,
 }
 
 impl Layer {
@@ -34,11 +37,23 @@ impl Layer {
             start_ms: 0,
             end_ms: None,
             fade_ms: 0,
+            end_params: None,
         }
     }
 
     pub fn end_at(&self, duration_ms: u32) -> u32 {
         self.end_ms.unwrap_or(duration_ms).min(duration_ms)
+    }
+
+    /// Параметры слоя в момент `time_ms`: линейный переход к `end_params`.
+    pub fn params_at(&self, time_ms: u32, duration_ms: u32) -> VideoParams {
+        let Some(end) = self.end_params else {
+            return self.params;
+        };
+        let window_end = self.end_at(duration_ms).max(self.start_ms + 1);
+        let span = (window_end - self.start_ms).max(1) as f32;
+        let progress = ((time_ms.saturating_sub(self.start_ms)) as f32 / span).clamp(0.0, 1.0);
+        blend_params(self.params, end, progress)
     }
 
     /// Прозрачность слоя в момент `time_ms`: окно видимости и плавные края.
@@ -125,6 +140,50 @@ impl Composition {
     }
 }
 
+fn lerp(start: f32, end: f32, t: f32) -> f32 {
+    start + (end - start) * t
+}
+
+fn lerp_u32(start: u32, end: u32, t: f32) -> u32 {
+    (lerp(start as f32, end as f32, t)).round() as u32
+}
+
+/// Линейный переход между двумя наборами параметров одного слоя.
+pub fn blend_params(start: VideoParams, end: VideoParams, t: f32) -> VideoParams {
+    let t = t.clamp(0.0, 1.0);
+    let mut out = start;
+    out.duration_ms = lerp_u32(start.duration_ms, end.duration_ms, t).max(1);
+    out.palette.base_hue = lerp(start.palette.base_hue, end.palette.base_hue, t);
+    out.palette.spread = lerp(start.palette.spread, end.palette.spread, t);
+    out.palette.saturation = lerp(start.palette.saturation, end.palette.saturation, t);
+    out.palette.lightness = lerp(start.palette.lightness, end.palette.lightness, t);
+
+    out.noise.scale = lerp(start.noise.scale, end.noise.scale, t);
+    out.noise.warp = lerp(start.noise.warp, end.noise.warp, t);
+    out.noise.speed = lerp(start.noise.speed, end.noise.speed, t);
+    out.noise.contrast = lerp(start.noise.contrast, end.noise.contrast, t);
+    out.noise.octaves = lerp_u32(start.noise.octaves, end.noise.octaves, t);
+
+    out.geometry.symmetry = lerp_u32(start.geometry.symmetry, end.geometry.symmetry, t);
+    out.geometry.rings = lerp(start.geometry.rings, end.geometry.rings, t);
+    out.geometry.spin = lerp(start.geometry.spin, end.geometry.spin, t);
+    out.geometry.weight = lerp(start.geometry.weight, end.geometry.weight, t);
+    out.geometry.glow = lerp(start.geometry.glow, end.geometry.glow, t);
+
+    out.fractals.center_x = lerp(start.fractals.center_x, end.fractals.center_x, t);
+    out.fractals.center_y = lerp(start.fractals.center_y, end.fractals.center_y, t);
+    out.fractals.zoom = lerp(start.fractals.zoom, end.fractals.zoom, t);
+    out.fractals.kind = lerp_u32(start.fractals.kind, end.fractals.kind, t);
+    out.fractals.phase = lerp(start.fractals.phase, end.fractals.phase, t);
+    out.fractals.iterations = lerp_u32(start.fractals.iterations, end.fractals.iterations, t);
+
+    out.morph.shapes = lerp_u32(start.morph.shapes, end.morph.shapes, t);
+    out.morph.speed = lerp(start.morph.speed, end.morph.speed, t);
+    out.morph.warp = lerp(start.morph.warp, end.morph.warp, t);
+    out.morph.glow = lerp(start.morph.glow, end.morph.glow, t);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,6 +227,29 @@ mod tests {
         assert!((layer.opacity_at(3_000, 10_000) - 1.0).abs() < 1e-5);
         assert!((layer.opacity_at(4_750, 10_000) - 0.5).abs() < 1e-5);
         assert_eq!(layer.opacity_at(5_100, 10_000), 0.0);
+    }
+
+    #[test]
+    fn params_blend_between_keys() {
+        let start = params(0);
+        let mut end = start;
+        end.palette.base_hue = 0.9;
+        end.noise.scale = 5.0;
+
+        let mut layer = Layer::new(start, 1.0);
+        layer.end_params = Some(end);
+        layer.end_ms = Some(10_000);
+
+        let at_start = layer.params_at(0, 10_000);
+        assert!((at_start.palette.base_hue - start.palette.base_hue).abs() < 1e-6);
+
+        let middle = layer.params_at(5_000, 10_000);
+        let expected = (start.palette.base_hue + 0.9) / 2.0;
+        assert!((middle.palette.base_hue - expected).abs() < 1e-3);
+
+        let at_end = layer.params_at(10_000, 10_000);
+        assert!((at_end.palette.base_hue - 0.9).abs() < 1e-6);
+        assert!((at_end.noise.scale - 5.0).abs() < 1e-6);
     }
 
     #[test]

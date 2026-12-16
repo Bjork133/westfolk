@@ -146,6 +146,8 @@ pub enum Text {
     End,
     Fade,
     UntilEnd,
+    EndKey,
+    EditEnd,
 }
 
 /// Подпись темы генератора.
@@ -525,6 +527,14 @@ pub fn tr(lang: Lang, key: Text) -> &'static str {
         Text::UntilEnd => match lang {
             Lang::Ru => "До конца",
             Lang::En => "Until end",
+        },
+        Text::EndKey => match lang {
+            Lang::Ru => "Ключ конца",
+            Lang::En => "End key",
+        },
+        Text::EditEnd => match lang {
+            Lang::Ru => "Редактирую конец",
+            Lang::En => "Editing the end",
         },
     }
 }
