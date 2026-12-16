@@ -30,7 +30,7 @@ pub struct FeedEntry {
     pub sound_name: String,
 }
 
-fn content_type_name(content_type: ContentType) -> &'static str {
+pub(crate) fn content_type_name(content_type: ContentType) -> &'static str {
     match content_type {
         ContentType::Photo => "photo",
         ContentType::Video => "video",
@@ -86,7 +86,7 @@ pub fn materialize(db: &Db, seed: &WorldSeed, settings: &Settings) -> Result<(),
 /// Начальные лайки и комменты авторов. Идемпотентно: если у видео уже есть
 /// комменты, повторно не заполняем. Фаза симуляции заменит это живыми
 /// событиями, но стартовое состояние нужно уже сейчас, иначе счётчики пусты.
-fn seed_engagement(
+pub(crate) fn seed_engagement(
     db: &Db,
     video_key: &Key,
     video_id: i64,

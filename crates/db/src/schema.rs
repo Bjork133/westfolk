@@ -6,7 +6,7 @@
 
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 pub fn apply(conn: &Connection) -> rusqlite::Result<()> {
     let current: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -15,6 +15,9 @@ pub fn apply(conn: &Connection) -> rusqlite::Result<()> {
     }
     if current < 1 {
         conn.execute_batch(SQL_V1)?;
+    }
+    if current < 2 {
+        conn.execute_batch(SQL_V2)?;
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
@@ -137,4 +140,10 @@ CREATE INDEX IF NOT EXISTS comments_by_video ON comments(video_id, created_at);
 CREATE INDEX IF NOT EXISTS likes_by_video ON likes(video_id);
 CREATE INDEX IF NOT EXISTS views_by_video ON views(video_id, at);
 CREATE INDEX IF NOT EXISTS dms_by_author ON dms(author_id, at);
+"#;
+
+/// Вторая версия: у автора появляется расписание следующей публикации, чтобы
+/// догон мира не зависел от того, сколько раз его запускали.
+const SQL_V2: &str = r#"
+ALTER TABLE authors ADD COLUMN next_publish_at INTEGER NOT NULL DEFAULT 0;
 "#;

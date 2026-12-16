@@ -474,6 +474,97 @@ impl Db {
     }
 }
 
+impl Db {
+    /// Все материализованные авторы с ключами — вход для симуляции.
+    pub fn authors_with_keys(&self) -> Result<Vec<(i64, String, String)>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT id, author_key, name FROM authors WHERE author_key IS NOT NULL",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(DbError::from)
+    }
+
+    pub fn video_id_by_key(&self, key_hex: &str) -> Result<Option<i64>> {
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT id FROM videos WHERE video_key = ?1")?;
+        let mut rows = statement.query([key_hex])?;
+        Ok(match rows.next()? {
+            Some(row) => Some(row.get(0)?),
+            None => None,
+        })
+    }
+
+    /// Сколько лайков набрали все видео автора — его популярность.
+    pub fn author_likes(&self, author_id: i64) -> Result<i64> {
+        self.conn
+            .query_row(
+                "SELECT count(*) FROM likes l JOIN videos v ON v.id = l.video_id
+                 WHERE v.author_id = ?1",
+                [author_id],
+                |row| row.get(0),
+            )
+            .map_err(DbError::from)
+    }
+
+    pub fn follow_count(&self) -> Result<i64> {
+        self.conn
+            .query_row("SELECT count(*) FROM follows", [], |row| row.get(0))
+            .map_err(DbError::from)
+    }
+
+    pub fn video_count_for_author(&self, author_id: i64) -> Result<i64> {
+        self.conn
+            .query_row(
+                "SELECT count(*) FROM videos WHERE author_id = ?1",
+                [author_id],
+                |row| row.get(0),
+            )
+            .map_err(DbError::from)
+    }
+
+    /// Расписание публикаций: id, ключ, имя, момент следующей публикации.
+    pub fn author_schedules(&self) -> Result<Vec<(i64, String, String, i64)>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT id, author_key, name, next_publish_at FROM authors
+             WHERE author_key IS NOT NULL ORDER BY id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(DbError::from)
+    }
+
+    pub fn set_next_publish(&self, author_id: i64, at: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE authors SET next_publish_at = ?2 WHERE id = ?1",
+            rusqlite::params![author_id, at],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_popularity(&self, author_id: i64, popularity: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE authors SET popularity = ?2 WHERE id = ?1",
+            rusqlite::params![author_id, popularity],
+        )?;
+        Ok(())
+    }
+}
+
 fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

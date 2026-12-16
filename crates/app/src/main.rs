@@ -150,6 +150,7 @@ struct Westfolk {
     audio: Option<westfolk_snd::Engine>,
     sound_cache: HashMap<String, Arc<Vec<f32>>>,
     current_sound: Option<String>,
+    last_tick: f64,
 }
 
 impl Westfolk {
@@ -185,6 +186,10 @@ impl Westfolk {
         if let Err(err) = materialize(&db, &world.seed, &settings) {
             eprintln!("westfolk: мир не материализуется: {err}");
         }
+        if let Err(err) = westfolk_sim::tick::tick(&db, &settings, world.epoch, now_unix()) {
+            eprintln!("westfolk: мир не продвигается: {err}");
+        }
+
         let entries = westfolk_sim::feed::feed(&db, &settings, 60).unwrap_or_else(|err| {
             eprintln!("westfolk: лента не собирается: {err}");
             Vec::new()
@@ -218,6 +223,7 @@ impl Westfolk {
             audio,
             sound_cache: HashMap::new(),
             current_sound: None,
+            last_tick: 0.0,
         }
     }
 
@@ -251,14 +257,32 @@ impl Westfolk {
     }
 
     fn reload_feed(&mut self) {
+        let current_id = self.feed.current().map(|entry| entry.video_id);
         match westfolk_sim::feed::feed(&self.db, &self.settings, 60) {
             Ok(entries) => {
+                self.feed.index = current_id
+                    .and_then(|id| entries.iter().position(|entry| entry.video_id == id))
+                    .unwrap_or(0);
                 self.feed.entries = entries;
-                self.feed.index = 0;
                 self.feed.started = 0.0;
                 self.interactions = None;
             }
             Err(err) => eprintln!("westfolk: лента не пересобирается: {err}"),
+        }
+    }
+
+    /// Продвигает мир по времени и подтягивает новые видео в ленту.
+    fn advance_world(&mut self) {
+        match westfolk_sim::tick::tick(&self.db, &self.settings, self.epoch, now_unix()) {
+            Ok(report) if report.new_videos > 0 => {
+                eprintln!(
+                    "westfolk: мир опубликовал {} новых видео",
+                    report.new_videos
+                );
+                self.reload_feed();
+            }
+            Ok(_) => {}
+            Err(err) => eprintln!("westfolk: мир не продвигается: {err}"),
         }
     }
 
@@ -349,6 +373,10 @@ impl Westfolk {
 impl eframe::App for Westfolk {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let now = ui.input(|input| input.time);
+        if now - self.last_tick > 60.0 {
+            self.last_tick = now;
+            self.advance_world();
+        }
         if self.sheet.is_none() {
             self.feed.gesture(ui, now);
         }
@@ -450,6 +478,13 @@ impl eframe::App for Westfolk {
             }
         }
     }
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// Цвет аватарки из ключа автора: пока авторы не рисуют настоящие.
