@@ -1,18 +1,17 @@
 //! Генератор «шум»: fbm с доменным искажением, палитра из ключа.
 //!
-//! Раскладка uniform-структуры обязана совпадать с `Uniforms` в `gfx`.
+//! Общая раскладка uniform-структуры для всех генераторов описана в
+//! `crates/gfx/src/lib.rs`: поля `p` и `q` каждый шейдер толкует по-своему.
 
 struct Uniforms {
     resolution: vec2<f32>,
     time: f32,
     seed: f32,
-    scale: f32,
-    warp: f32,
-    speed: f32,
-    contrast: f32,
-    octaves: f32,
+    smoothness: f32,
     reserved: f32,
     pad: vec2<f32>,
+    p: vec4<f32>,
+    q: vec4<f32>,
     c0: vec4<f32>,
     c1: vec4<f32>,
     c2: vec4<f32>,
@@ -52,7 +51,7 @@ fn fbm(origin: vec2<f32>, octaves: f32) -> f32 {
     var amplitude = 0.5;
     var sum = 0.0;
     var norm = 0.0;
-    let count = u32(octaves);
+    let count = u32(max(octaves, 1.0));
     for (var i = 0u; i < count; i += 1u) {
         sum += value_noise(p) * amplitude;
         norm += amplitude;
@@ -66,17 +65,22 @@ fn fbm(origin: vec2<f32>, octaves: f32) -> f32 {
 fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = frag.xy / u.resolution;
     let aspect = u.resolution.x / u.resolution.y;
-    let t = u.time * u.speed;
+    let t = u.time * u.p.z;
     let offset = vec2<f32>(u.seed * 0.017, u.seed * 0.029);
 
-    var p = vec2<f32>(uv.x * aspect, uv.y) * u.scale + offset;
+    var p = vec2<f32>(uv.x * aspect, uv.y) * u.p.x + offset;
 
-    let qx = fbm(p + vec2<f32>(0.0, t), u.octaves);
-    let qy = fbm(p + vec2<f32>(5.2, 1.3) - vec2<f32>(t, 0.0), u.octaves);
-    let warped = p + vec2<f32>(qx, qy) * u.warp * 2.0;
+    let qx = fbm(p + vec2<f32>(0.0, t), u.q.x);
+    let qy = fbm(p + vec2<f32>(5.2, 1.3) - vec2<f32>(t, 0.0), u.q.x);
+    let warped = p + vec2<f32>(qx, qy) * u.p.y * 2.0;
 
-    var n = fbm(warped + vec2<f32>(t * 0.3, 0.0), u.octaves);
-    n = clamp((n - 0.5) * u.contrast + 0.5, 0.0, 1.0);
+    var n = fbm(warped + vec2<f32>(t * 0.3, 0.0), u.q.x);
+    n = clamp((n - 0.5) * u.p.w + 0.5, 0.0, 1.0);
+
+    // Гладкость: подмешиваем низкочастотный слой, чтобы соседние пиксели
+    // отличались меньше.
+    let low = fbm(warped * 0.5 + vec2<f32>(t * 0.1), 2.0);
+    n = clamp(mix(n, low, u.smoothness * 0.65), 0.0, 1.0);
 
     var color = mix(u.c0.rgb, u.c1.rgb, smoothstep(0.15, 0.60, n));
     color = mix(color, u.c2.rgb, smoothstep(0.55, 0.95, n));
@@ -85,7 +89,7 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let vignette = clamp(1.0 - 0.35 * dot(centered, centered), 0.4, 1.0);
     color *= vignette;
 
-    let grain = (hash21(frag.xy + vec2<f32>(t * 60.0)) - 0.5) * 0.035;
+    let grain = (hash21(frag.xy + vec2<f32>(t * 60.0)) - 0.5) * mix(0.05, 0.0, u.smoothness);
     color += vec3<f32>(grain);
 
     return vec4<f32>(color, 1.0);

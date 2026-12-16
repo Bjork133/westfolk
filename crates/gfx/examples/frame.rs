@@ -1,17 +1,16 @@
-//! Один кадр генератора в PPM: удобно посмотреть глазами без запуска приложения.
+//! Кадры всех четырёх генераторов в PPM: удобно посмотреть глазами без запуска
+//! приложения.
 //!
-//! `cargo run -p westfolk-gfx --example frame -- /tmp/frame.ppm`
+//! `cargo run -p westfolk-gfx --example frame -- export`
 //!
-//! Аргументы: путь и, необязательно, ключ в hex. Без ключа берётся зерно
-//! «westfolk».
+//! Аргумент — каталог для файлов `westfolk-<тема>.ppm`. Необязательный второй
+//! аргумент — зерно мира в hex; без него берётся зерно «westfolk».
 
-use westfolk_core::{VideoParams, WorldSeed, author_key, video_key};
-use westfolk_gfx::{VideoRenderer, create_target};
+use westfolk_core::{Theme, VideoParams, WorldSeed, author_key, video_key};
+use westfolk_gfx::{FrameOptions, VideoRenderer, create_target};
 
 fn main() {
-    let path = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "/tmp/westfolk-frame.ppm".to_owned());
+    let directory = std::env::args().nth(1).unwrap_or_else(|| ".".to_owned());
     let seed = match std::env::args().nth(2) {
         Some(hex) => WorldSeed::from_hex(&hex).expect("ключ должен быть 64 hex-символа"),
         None => WorldSeed::from_phrase("westfolk"),
@@ -21,25 +20,37 @@ fn main() {
     let (width, height) = westfolk_gfx::frame_size(540);
     let (texture, view) = create_target(&device, width, height);
     let renderer = VideoRenderer::new(&device);
+    let smoothness = 0.5;
 
-    let author = author_key(&seed, 0);
-    let params = VideoParams::from_key(&video_key(&author, 0, 0));
-    renderer.render(&device, &queue, &view, &params, 0.0, (width, height));
+    std::fs::create_dir_all(&directory).expect("каталог создаётся");
 
-    let pixels = read_back(&device, &queue, &texture, width, height);
-    let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
-    for pixel in pixels.chunks_exact(4) {
-        ppm.extend_from_slice(&pixel[..3]);
+    for theme in Theme::ALL {
+        let params = params_of(theme, &seed);
+        renderer.render(
+            &device,
+            &queue,
+            &view,
+            &params,
+            FrameOptions {
+                time: 0.0,
+                smoothness,
+            },
+            (width, height),
+        );
+
+        let pixels = read_back(&device, &queue, &texture, width, height);
+        let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
+        for pixel in pixels.chunks_exact(4) {
+            ppm.extend_from_slice(&pixel[..3]);
+        }
+
+        let path = format!("{directory}/westfolk-{}.ppm", theme.as_str());
+        std::fs::write(&path, ppm).expect("кадр записывается");
+        println!(
+            "{path}: {} c, {width}x{height}, гладкость {smoothness}",
+            params.duration_ms / 1000
+        );
     }
-    std::fs::write(&path, ppm).expect("кадр записывается");
-
-    println!(
-        "{path}: тема {}, {} c, {}x{}",
-        params.theme.as_str(),
-        params.duration_ms / 1000,
-        width,
-        height
-    );
 }
 
 fn open_device() -> Option<(wgpu::Device, wgpu::Queue)> {
@@ -52,6 +63,17 @@ fn open_device() -> Option<(wgpu::Device, wgpu::Queue)> {
         ..Default::default()
     }))
     .ok()
+}
+
+fn params_of(theme: Theme, seed: &WorldSeed) -> VideoParams {
+    let author = author_key(seed, 0);
+    for slot in 0..256 {
+        let params = VideoParams::from_key(&video_key(&author, 0, slot));
+        if params.theme == theme {
+            return params;
+        }
+    }
+    panic!("не нашлось видео с темой {}", theme.as_str());
 }
 
 fn read_back(

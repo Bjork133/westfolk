@@ -43,7 +43,7 @@ impl Palette {
     }
 }
 
-/// Параметры генератора шума. Другие темы добавят свои структуры.
+/// Параметры генератора шума.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NoiseParams {
     pub scale: f32,
@@ -54,6 +54,36 @@ pub struct NoiseParams {
     pub seed: u32,
 }
 
+/// Параметры геометрии: симметрия, кольца, вращение, толщина линий, свечение.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GeometryParams {
+    pub symmetry: u32,
+    pub rings: f32,
+    pub spin: f32,
+    pub weight: f32,
+    pub glow: f32,
+}
+
+/// Параметры фрактала: окно, зум, вид, фаза, число итераций.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FractalParams {
+    pub center_x: f32,
+    pub center_y: f32,
+    pub zoom: f32,
+    pub kind: u32,
+    pub phase: f32,
+    pub iterations: u32,
+}
+
+/// Параметры полиморфизма: число фигур, скорость, искажение, свечение контура.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MorphParams {
+    pub shapes: u32,
+    pub speed: f32,
+    pub warp: f32,
+    pub glow: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VideoParams {
     pub content_type: ContentType,
@@ -61,6 +91,9 @@ pub struct VideoParams {
     pub duration_ms: u32,
     pub palette: Palette,
     pub noise: NoiseParams,
+    pub geometry: GeometryParams,
+    pub fractals: FractalParams,
+    pub morph: MorphParams,
 }
 
 pub const MIN_DURATION_MS: u32 = 15_000;
@@ -99,12 +132,41 @@ impl VideoParams {
             seed: rng.next_u64() as u32,
         };
 
+        // Новые темы разыгрываются после шума, чтобы параметры шума для уже
+        // существующих ключей не менялись при добавлении генераторов.
+        let geometry = GeometryParams {
+            symmetry: rng.u32_in(3, 12),
+            rings: rng.range(2.0, 9.0),
+            spin: rng.range(0.05, 0.8),
+            weight: rng.range(0.05, 1.0),
+            glow: rng.range(0.2, 1.0),
+        };
+
+        let fractals = FractalParams {
+            center_x: rng.range(-0.6, 0.6),
+            center_y: rng.range(-0.6, 0.6),
+            zoom: rng.range(0.6, 2.4),
+            kind: rng.u32_in(0, 2),
+            phase: rng.range(0.0, std::f32::consts::TAU),
+            iterations: rng.u32_in(48, 160),
+        };
+
+        let morph = MorphParams {
+            shapes: rng.u32_in(2, 8),
+            speed: rng.range(0.1, 0.8),
+            warp: rng.range(0.0, 1.0),
+            glow: rng.range(0.2, 1.0),
+        };
+
         Self {
             content_type,
             theme,
             duration_ms,
             palette,
             noise,
+            geometry,
+            fractals,
+            morph,
         }
     }
 }
@@ -202,6 +264,20 @@ mod tests {
             assert!((0.04..=0.35).contains(&params.noise.speed));
             assert!((2..=6).contains(&params.noise.octaves));
             assert!((0.7..=1.6).contains(&params.noise.contrast));
+            assert!((3..=12).contains(&params.geometry.symmetry));
+            assert!((2.0..=9.0).contains(&params.geometry.rings));
+            assert!((0.05..=0.8).contains(&params.geometry.spin));
+            assert!((0.05..=1.0).contains(&params.geometry.weight));
+            assert!((0.2..=1.0).contains(&params.geometry.glow));
+            assert!((-0.6..=0.6).contains(&params.fractals.center_x));
+            assert!((-0.6..=0.6).contains(&params.fractals.center_y));
+            assert!((0.6..=2.4).contains(&params.fractals.zoom));
+            assert!((0..=2).contains(&params.fractals.kind));
+            assert!((48..=160).contains(&params.fractals.iterations));
+            assert!((2..=8).contains(&params.morph.shapes));
+            assert!((0.1..=0.8).contains(&params.morph.speed));
+            assert!((0.0..=1.0).contains(&params.morph.warp));
+            assert!((0.2..=1.0).contains(&params.morph.glow));
         }
     }
 

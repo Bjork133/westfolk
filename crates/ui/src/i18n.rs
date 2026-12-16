@@ -72,6 +72,8 @@ pub enum Text {
     KeyPeriodHours,
     Taste,
     TasteHint,
+    Smoothness,
+    SmoothnessHint,
     Seed,
     Epoch,
     Version,
@@ -155,6 +157,14 @@ pub fn tr(lang: Lang, key: Text) -> &'static str {
         Text::Taste => match lang {
             Lang::Ru => "Вкус ленты",
             Lang::En => "Feed taste",
+        },
+        Text::Smoothness => match lang {
+            Lang::Ru => "Гладкость шума",
+            Lang::En => "Noise smoothness",
+        },
+        Text::SmoothnessHint => match lang {
+            Lang::Ru => "Чем выше, тем меньше разброс цвета между соседними пикселями.",
+            Lang::En => "Higher means less colour spread between neighbouring pixels.",
         },
         Text::TasteHint => match lang {
             Lang::Ru => "Чем ближе точка к углу, тем больше этой темы в ленте.",

@@ -21,6 +21,7 @@ const SETTING_KEY_PERIOD: &str = "key_period_secs";
 const SETTING_TASTE: &str = "taste";
 const SETTING_ALPHABETS: &str = "alphabets";
 const SETTING_LANG: &str = "lang";
+const SETTING_SMOOTHNESS: &str = "smoothness";
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
@@ -121,6 +122,9 @@ impl Db {
                 .setting(SETTING_ALPHABETS)?
                 .unwrap_or(defaults.alphabets),
             lang: self.setting(SETTING_LANG)?.unwrap_or(defaults.lang),
+            smoothness: self
+                .setting(SETTING_SMOOTHNESS)?
+                .unwrap_or(defaults.smoothness),
         };
         Ok(settings.sanitized())
     }
@@ -140,6 +144,10 @@ impl Db {
                 serde_json::to_string(&settings.alphabets)?,
             ),
             (SETTING_LANG, serde_json::to_string(&settings.lang)?),
+            (
+                SETTING_SMOOTHNESS,
+                serde_json::to_string(&settings.smoothness)?,
+            ),
         ] {
             tx.execute(
                 "INSERT INTO settings(key, value) VALUES (?1, ?2)
@@ -308,6 +316,7 @@ mod tests {
             taste: TastePoint { x: 0.9, y: 0.1 },
             alphabets: Alphabets { ru: 1.0, en: 3.0 },
             lang: LangPref::Ru,
+            smoothness: 0.9,
         };
         let saved = db.save_settings(&wanted).expect("сохраняются");
         assert!((saved.alphabets.ru - 0.25).abs() < 1e-6);

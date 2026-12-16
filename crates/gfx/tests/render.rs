@@ -1,9 +1,12 @@
-//! Проверка, что шейдер компилируется и выдаёт неоднородный кадр.
+//! Проверки шейдеров: каждый генератор рисует непустой неоднородный кадр,
+//! а гладкость действительно уменьшает разброс цвета между соседями.
 //!
-//! Без GPU тест пропускается: на машинах без Vulkan он не должен падать.
+//! Без GPU тесты пропускаются: на машинах без Vulkan они не должны падать.
 
-use westfolk_core::{VideoParams, WorldSeed, author_key, video_key};
-use westfolk_gfx::{VideoRenderer, create_target};
+use std::collections::HashSet;
+
+use westfolk_core::{Theme, VideoParams, WorldSeed, author_key, video_key};
+use westfolk_gfx::{FrameOptions, VideoRenderer, create_target};
 
 fn open_device() -> Option<(wgpu::Device, wgpu::Queue)> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -81,35 +84,114 @@ fn read_back(
     pixels
 }
 
+fn distinct_colors(pixels: &[u8]) -> usize {
+    pixels
+        .chunks_exact(4)
+        .map(|pixel| [pixel[0], pixel[1], pixel[2]])
+        .collect::<HashSet<_>>()
+        .len()
+}
+
+/// Средняя разница красного канала по горизонтали: прямое измерение «разброса
+/// цвета между соседними пикселями».
+fn neighbour_spread(pixels: &[u8], width: u32) -> f32 {
+    let mut total = 0.0f64;
+    let mut count = 0u32;
+    for row_start in (0..pixels.len()).step_by(width as usize * 4) {
+        for column in 0..width - 1 {
+            let left = row_start + column as usize * 4;
+            let right = left + 4;
+            total += (pixels[left] as f32 - pixels[right] as f32).abs() as f64;
+            count += 1;
+        }
+    }
+    (total / f64::from(count.max(1))) as f32
+}
+
+fn params_of(theme: Theme, seed: &WorldSeed) -> VideoParams {
+    let author = author_key(seed, 0);
+    for slot in 0..256 {
+        let params = VideoParams::from_key(&video_key(&author, 0, slot));
+        if params.theme == theme {
+            return params;
+        }
+    }
+    panic!("не нашлось видео с темой {}", theme.as_str());
+}
+
 #[test]
-fn shader_renders_a_varied_frame() {
+fn every_generator_renders_a_varied_frame() {
     let Some((device, queue)) = open_device() else {
         eprintln!("нет доступного GPU — тест рендера пропущен");
         return;
     };
 
     let seed = WorldSeed::from_phrase("кадр");
-    let author = author_key(&seed, 0);
-    let params = VideoParams::from_key(&video_key(&author, 0, 0));
-
     let (width, height) = (64, 64);
     let (texture, view) = create_target(&device, width, height);
     let renderer = VideoRenderer::new(&device);
-    renderer.render(&device, &queue, &view, &params, 1.5, (width, height));
 
-    let pixels = read_back(&device, &queue, &texture, width, height);
-    let distinct: std::collections::HashSet<[u8; 3]> = pixels
-        .chunks_exact(4)
-        .map(|pixel| [pixel[0], pixel[1], pixel[2]])
-        .collect();
+    for theme in Theme::ALL {
+        let params = params_of(theme, &seed);
+        renderer.render(
+            &device,
+            &queue,
+            &view,
+            &params,
+            FrameOptions {
+                time: 1.5,
+                smoothness: 0.5,
+            },
+            (width, height),
+        );
+        let pixels = read_back(&device, &queue, &texture, width, height);
 
+        let colors = distinct_colors(&pixels);
+        assert!(
+            colors > 16,
+            "тема {} слишком однородная: {colors} цветов",
+            theme.as_str()
+        );
+        assert!(
+            pixels.chunks_exact(4).any(|pixel| pixel[0] > 0),
+            "тема {} дала полностью чёрный кадр",
+            theme.as_str()
+        );
+    }
+}
+
+#[test]
+fn smoothness_reduces_neighbour_spread() {
+    let Some((device, queue)) = open_device() else {
+        eprintln!("нет доступного GPU — тест гладкости пропущен");
+        return;
+    };
+
+    let seed = WorldSeed::from_phrase("гладкость");
+    let params = params_of(Theme::Noise, &seed);
+    let (width, height) = (96, 96);
+    let (texture, view) = create_target(&device, width, height);
+    let renderer = VideoRenderer::new(&device);
+
+    let render_at = |smoothness: f32| {
+        renderer.render(
+            &device,
+            &queue,
+            &view,
+            &params,
+            FrameOptions {
+                time: 1.5,
+                smoothness,
+            },
+            (width, height),
+        );
+        neighbour_spread(&read_back(&device, &queue, &texture, width, height), width)
+    };
+
+    let grainy = render_at(0.0);
+    let smooth = render_at(1.0);
     assert!(
-        distinct.len() > 16,
-        "кадр слишком однородный: всего {} цветов",
-        distinct.len()
-    );
-    assert!(
-        pixels.chunks_exact(4).any(|pixel| pixel[0] > 0),
-        "кадр полностью чёрный"
+        smooth < grainy * 0.9,
+        "гладкость не уменьшила разброс: {grainy} → {smooth}"
     );
 }

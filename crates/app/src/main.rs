@@ -2,8 +2,9 @@
 
 use eframe::egui;
 use eframe::wgpu;
-use westfolk_core::{Settings, Theme, VideoParams, WorldSeed, author_key, video_key};
+use westfolk_core::{Settings, VideoParams, WorldSeed, author_key, video_key};
 use westfolk_db::{Db, World, default_db_path};
+use westfolk_gfx::FrameOptions;
 use westfolk_ui::screens::Preview;
 use westfolk_ui::shell::{self, Shell};
 use westfolk_ui::theme;
@@ -55,14 +56,14 @@ impl VideoView {
         &self,
         render_state: &eframe::egui_wgpu::RenderState,
         params: &VideoParams,
-        time: f32,
+        options: FrameOptions,
     ) {
         self.renderer.render(
             &render_state.device,
             &render_state.queue,
             &self.view,
             params,
-            time,
+            options,
             self.size,
         );
     }
@@ -72,8 +73,10 @@ struct Westfolk {
     shell: Shell,
     settings: Settings,
     db: Db,
+    seed: WorldSeed,
     seed_hex: String,
     epoch: i64,
+    slot: u32,
     params: VideoParams,
     video: Option<VideoView>,
 }
@@ -108,20 +111,37 @@ impl Westfolk {
             Settings::default()
         });
 
+        let slot = 0;
         Self {
             shell: Shell::new(),
             settings,
             db,
+            seed: world.seed,
             seed_hex: world.seed_hex(),
             epoch: world.epoch,
-            params: demo_params(&world.seed),
+            slot,
+            params: params_for(&world.seed, slot),
             video: None,
         }
+    }
+
+    /// Следующий слот: временный способ посмотреть разные темы до появления ленты.
+    fn step_slot(&mut self, delta: i64) {
+        let next = (self.slot as i64 + delta).rem_euclid(64) as u32;
+        self.slot = next;
+        self.params = params_for(&self.seed, next);
     }
 }
 
 impl eframe::App for Westfolk {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if ui.input(|input| input.key_pressed(egui::Key::ArrowRight)) {
+            self.step_slot(1);
+        }
+        if ui.input(|input| input.key_pressed(egui::Key::ArrowLeft)) {
+            self.step_slot(-1);
+        }
+
         let mut preview = None;
 
         if let Some(render_state) = frame.wgpu_render_state() {
@@ -131,7 +151,14 @@ impl eframe::App for Westfolk {
             if let Some(video) = self.video.as_ref() {
                 let duration = (self.params.duration_ms as f32 / 1000.0).max(0.1);
                 let time = (ui.input(|input| input.time) as f32) % duration;
-                video.render(render_state, &self.params, time);
+                video.render(
+                    render_state,
+                    &self.params,
+                    FrameOptions {
+                        time,
+                        smoothness: self.settings.smoothness,
+                    },
+                );
                 preview = Some(Preview {
                     texture: video.texture_id,
                     theme: self.params.theme,
@@ -159,17 +186,11 @@ impl eframe::App for Westfolk {
     }
 }
 
-/// Кадр для демонстрации генератора, пока лента не умеет выбирать видео из базы.
+/// Кадр демонстрации: видео из ключа автора №0, слот `slot`.
 ///
-/// Из ключей берётся первый слот, тема которого — шум: только этот шейдер
-/// существует в текущей фазе.
-fn demo_params(seed: &WorldSeed) -> VideoParams {
+/// Лента в следующей фазе будет выбирать слоты сама; сейчас слоты листаются
+/// стрелками влево и вправо.
+fn params_for(seed: &WorldSeed, slot: u32) -> VideoParams {
     let author = author_key(seed, 0);
-    for slot in 0..64 {
-        let params = VideoParams::from_key(&video_key(&author, 0, slot));
-        if params.theme == Theme::Noise {
-            return params;
-        }
-    }
-    VideoParams::from_key(&video_key(&author, 0, 0))
+    VideoParams::from_key(&video_key(&author, 0, slot))
 }

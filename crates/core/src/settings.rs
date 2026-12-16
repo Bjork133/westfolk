@@ -121,6 +121,9 @@ pub struct Settings {
     pub taste: TastePoint,
     pub alphabets: Alphabets,
     pub lang: LangPref,
+    /// Гладкость картинки: чем выше, тем меньше разброс цвета между соседними
+    /// пикселями. Применяется при рендере, а не при выводе ключей.
+    pub smoothness: f32,
 }
 
 impl Default for Settings {
@@ -131,6 +134,7 @@ impl Default for Settings {
             taste: TastePoint::default(),
             alphabets: Alphabets::default(),
             lang: LangPref::Auto,
+            smoothness: 0.5,
         }
     }
 }
@@ -148,6 +152,7 @@ impl Settings {
             .clamp(MIN_KEY_PERIOD_SECS, MAX_KEY_PERIOD_SECS);
         self.taste = self.taste.sanitized();
         self.alphabets = self.alphabets.normalized();
+        self.smoothness = self.smoothness.clamp(0.0, 1.0);
         self
     }
 }
@@ -164,6 +169,7 @@ mod tests {
         assert_eq!(settings.taste, TastePoint::default());
         assert_eq!(settings.alphabets, Alphabets::default());
         assert_eq!(settings.lang, LangPref::Auto);
+        assert!((settings.smoothness - 0.5).abs() < 1e-6);
     }
 
     #[test]
@@ -174,12 +180,14 @@ mod tests {
             taste: TastePoint { x: 4.0, y: -2.0 },
             alphabets: Alphabets { ru: -1.0, en: 0.0 },
             lang: LangPref::Ru,
+            smoothness: 2.5,
         }
         .sanitized();
         assert_eq!(broken.n_active, 1);
         assert_eq!(broken.key_period_secs, MIN_KEY_PERIOD_SECS);
         assert_eq!(broken.taste, TastePoint { x: 1.0, y: 0.0 });
         assert_eq!(broken.alphabets, Alphabets::default());
+        assert!((broken.smoothness - 1.0).abs() < 1e-6);
     }
 
     #[test]
