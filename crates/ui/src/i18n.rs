@@ -3,6 +3,8 @@
 //! Ключ — вариант [`Text`], значение — две строки. Компилятор не даст забыть
 //! перевод: `match` обязан покрыть все варианты.
 
+use westfolk_core::LangPref;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
     Ru,
@@ -35,12 +37,20 @@ impl Lang {
         }
     }
 
-    /// Подпись переключателя: показываем язык, на который переключит нажатие.
-    pub fn other_code(self) -> &'static str {
-        match self.toggled() {
+    pub fn code(self) -> &'static str {
+        match self {
             Self::Ru => "RU",
             Self::En => "EN",
         }
+    }
+}
+
+/// Язык из настройки: `Auto` смотрит на локаль системы.
+pub fn resolve(pref: LangPref) -> Lang {
+    match pref {
+        LangPref::Auto => Lang::from_system(),
+        LangPref::Ru => Lang::Ru,
+        LangPref::En => Lang::En,
     }
 }
 
@@ -56,10 +66,22 @@ pub enum Text {
     Search,
     Settings,
     Language,
-    ShellTitle,
-    ShellBody,
-    DesktopHint,
+    Auto,
+    Back,
+    ActiveAuthors,
+    KeyPeriodHours,
+    Taste,
+    TasteHint,
+    Seed,
+    Epoch,
     Version,
+    FeedPlaceholder,
+    FeedHint,
+    DesktopHint,
+    Geometry,
+    Fractals,
+    Noise,
+    Morph,
 }
 
 pub fn tr(lang: Lang, key: Text) -> &'static str {
@@ -104,29 +126,75 @@ pub fn tr(lang: Lang, key: Text) -> &'static str {
             Lang::Ru => "Язык",
             Lang::En => "Language",
         },
-        Text::ShellTitle => match lang {
-            Lang::Ru => "Каркас готов",
-            Lang::En => "Shell is ready",
+        Text::Auto => match lang {
+            Lang::Ru => "Авто",
+            Lang::En => "Auto",
         },
-        Text::ShellBody => match lang {
+        Text::Back => match lang {
+            Lang::Ru => "Назад",
+            Lang::En => "Back",
+        },
+        Text::ActiveAuthors => match lang {
+            Lang::Ru => "Активных авторов",
+            Lang::En => "Active authors",
+        },
+        Text::KeyPeriodHours => match lang {
+            Lang::Ru => "Период ключей, ч",
+            Lang::En => "Key period, h",
+        },
+        Text::Taste => match lang {
+            Lang::Ru => "Вкус ленты",
+            Lang::En => "Feed taste",
+        },
+        Text::TasteHint => match lang {
+            Lang::Ru => "Чем ближе точка к углу, тем больше этой темы в ленте.",
+            Lang::En => "The closer the dot to a corner, the more of that theme in the feed.",
+        },
+        Text::Seed => match lang {
+            Lang::Ru => "Зерно мира",
+            Lang::En => "World seed",
+        },
+        Text::Epoch => match lang {
+            Lang::Ru => "Эпоха мира",
+            Lang::En => "World epoch",
+        },
+        Text::Version => match lang {
+            Lang::Ru => "версия",
+            Lang::En => "version",
+        },
+        Text::FeedPlaceholder => match lang {
+            Lang::Ru => "Лента ещё не собрана",
+            Lang::En => "The feed is not built yet",
+        },
+        Text::FeedHint => match lang {
             Lang::Ru => {
-                "Лента, генераторы и звук подключаются следующими фазами. \
-                 Оболочка уже повторяет сетку TikTok: вкладки сверху, правый рейл, \
-                 нижняя панель, кнопка создания."
+                "Генераторы, звук и симуляция авторов подключаются следующими фазами. \
+                 Настройки уже работают: вкус, число активных авторов, период ключей."
             }
             Lang::En => {
-                "The feed, generators and sound land in the next phases. \
-                 The shell already mirrors TikTok's grid: top tabs, right rail, \
-                 bottom bar, create button."
+                "Generators, sound and the author simulation land in the next phases. \
+                 Settings already work: taste, active authors, key period."
             }
         },
         Text::DesktopHint => match lang {
             Lang::Ru => "Широкий экран: здесь будет веб-макет с панелью комментариев.",
             Lang::En => "Wide screen: the web layout with the comment panel lands here.",
         },
-        Text::Version => match lang {
-            Lang::Ru => "версия",
-            Lang::En => "version",
+        Text::Geometry => match lang {
+            Lang::Ru => "Геометрия",
+            Lang::En => "Geometry",
+        },
+        Text::Fractals => match lang {
+            Lang::Ru => "Фракталы",
+            Lang::En => "Fractals",
+        },
+        Text::Noise => match lang {
+            Lang::Ru => "Шум",
+            Lang::En => "Noise",
+        },
+        Text::Morph => match lang {
+            Lang::Ru => "Полиморфизм",
+            Lang::En => "Morph",
         },
     }
 }

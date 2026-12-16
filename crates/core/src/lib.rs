@@ -5,8 +5,10 @@
 //! от ключа, чтобы один и тот же мир воспроизводился на любой машине.
 
 mod key;
+pub mod settings;
 
 pub use key::{Key, KeyError};
+pub use settings::{Alphabets, LangPref, Settings, TastePoint, Theme};
 
 use blake3::Hasher;
 

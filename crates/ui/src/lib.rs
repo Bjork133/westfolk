@@ -5,8 +5,10 @@
 //! иконки TikTok не используются — только свободные аналоги.
 
 pub mod i18n;
+pub mod screens;
 pub mod shell;
 pub mod theme;
+pub mod widgets;
 
-pub use i18n::{Lang, tr};
+pub use i18n::{Lang, Text, resolve, tr};
 pub use theme::Theme;

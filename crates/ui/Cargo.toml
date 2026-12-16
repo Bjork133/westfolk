@@ -8,4 +8,5 @@ publish.workspace = true
 description = "Интерфейс westfolk: тема, строки ru/en, экраны на egui"
 
 [dependencies]
+westfolk-core.workspace = true
 egui.workspace = true

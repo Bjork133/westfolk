@@ -101,6 +101,11 @@ impl Theme {
     pub fn font(size: f32) -> FontId {
         FontId::proportional(size)
     }
+
+    /// Полужирное начертание из встроенного Inter.
+    pub fn bold(size: f32) -> FontId {
+        FontId::new(size, FontFamily::Name(FAMILY_BOLD.into()))
+    }
 }
 
 /// Регистрирует Inter как основной шрифт и два начертания сверху.

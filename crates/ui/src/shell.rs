@@ -1,12 +1,15 @@
-//! Оболочка приложения: верхние вкладки ленты, нижняя панель, кнопка создания.
+//! Оболочка приложения: верхняя панель, нижняя навигация и переключение экранов.
 //!
 //! Свои виджеты рисуются на painter'е, а не собираются из стандартных кнопок
 //! egui: так держится сетка TikTok без «родных» рамок и отступов.
 
-use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
+use westfolk_core::Settings;
 
-use crate::i18n::{Lang, Text, tr};
+use crate::i18n::{self, Lang, Text, tr};
+use crate::screens;
 use crate::theme::{self, Theme};
+use crate::widgets;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FeedTab {
@@ -23,51 +26,80 @@ pub enum Nav {
     Profile,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Screen {
+    Feed,
+    Settings,
+}
+
 pub struct Shell {
-    pub lang: Lang,
+    pub screen: Screen,
     pub tab: FeedTab,
     pub nav: Nav,
 }
 
 impl Shell {
-    pub fn new(lang: Lang) -> Self {
+    pub fn new() -> Self {
         Self {
-            lang,
+            screen: Screen::Feed,
             tab: FeedTab::ForYou,
             nav: Nav::Home,
         }
     }
 }
 
-pub fn show(ui: &mut egui::Ui, shell: &mut Shell) {
-    let theme = theme::DARK;
-    {
-        egui::Panel::top("westfolk_tabs")
-            .exact_size(theme::TAB_BAR_HEIGHT)
-            .show_separator_line(false)
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| top_bar(ui, &theme, shell));
+impl Default for Shell {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
+/// Рисует кадр и возвращает `true`, если настройки изменились и их надо сохранить.
+pub fn show(
+    ui: &mut Ui,
+    shell: &mut Shell,
+    settings: &mut Settings,
+    seed_hex: &str,
+    epoch: i64,
+) -> bool {
+    let theme = theme::DARK;
+    let lang = i18n::resolve(settings.lang);
+    let mut changed = false;
+
+    egui::Panel::top("westfolk_tabs")
+        .exact_size(theme::TAB_BAR_HEIGHT)
+        .show_separator_line(false)
+        .frame(egui::Frame::NONE)
+        .show(ui, |ui| match shell.screen {
+            Screen::Feed => feed_top(ui, &theme, shell, lang),
+            Screen::Settings => settings_top(ui, &theme, shell, lang),
+        });
+
+    if shell.screen == Screen::Feed {
         egui::Panel::bottom("westfolk_nav")
             .exact_size(theme::NAV_BAR_HEIGHT)
             .show_separator_line(false)
             .frame(egui::Frame::NONE)
-            .show(ui, |ui| bottom_bar(ui, &theme, shell));
-
-        egui::CentralPanel::default().show(ui, |ui| body(ui, &theme, shell));
+            .show(ui, |ui| bottom_bar(ui, &theme, shell, lang));
     }
+
+    egui::CentralPanel::default().show(ui, |ui| match shell.screen {
+        Screen::Feed => screens::feed::show(ui, &theme, lang),
+        Screen::Settings => {
+            changed = screens::settings::show(ui, &theme, lang, settings, seed_hex, epoch);
+        }
+    });
+
+    changed
 }
 
-fn top_bar(ui: &mut egui::Ui, theme: &Theme, shell: &mut Shell) {
+fn feed_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
     let (rect, _) = ui.allocate_exact_size(
         vec2(ui.available_width(), theme::TAB_BAR_HEIGHT),
         Sense::hover(),
     );
-    let lang = shell.lang;
-    let font = theme::Theme::font(theme::FONT_TAB);
 
-    let you = tr(lang, Text::ForYou);
-    let following = tr(lang, Text::Following);
+    let font = theme::Theme::font(theme::FONT_TAB);
     let you_color = if shell.tab == FeedTab::ForYou {
         theme.text
     } else {
@@ -79,12 +111,12 @@ fn top_bar(ui: &mut egui::Ui, theme: &Theme, shell: &mut Shell) {
         theme.text_dim
     };
 
-    let you_galley = ui
-        .painter()
-        .layout_no_wrap(you.to_owned(), font.clone(), you_color);
-    let following_galley = ui
-        .painter()
-        .layout_no_wrap(following.to_owned(), font, following_color);
+    let you_galley =
+        ui.painter()
+            .layout_no_wrap(tr(lang, Text::ForYou).to_owned(), font.clone(), you_color);
+    let following_galley =
+        ui.painter()
+            .layout_no_wrap(tr(lang, Text::Following).to_owned(), font, following_color);
 
     let gap = 28.0;
     let total = you_galley.size().x + gap + following_galley.size().x;
@@ -103,10 +135,14 @@ fn top_bar(ui: &mut egui::Ui, theme: &Theme, shell: &mut Shell) {
         following_galley.size(),
     );
 
-    let you_response = ui.interact(you_rect, Id::unique("westfolk_tab_for_you"), Sense::click());
+    let you_response = ui.interact(
+        you_rect,
+        egui::Id::unique("westfolk_tab_for_you"),
+        Sense::click(),
+    );
     let following_response = ui.interact(
         following_rect,
-        Id::unique("westfolk_tab_following"),
+        egui::Id::unique("westfolk_tab_following"),
         Sense::click(),
     );
 
@@ -136,26 +172,34 @@ fn top_bar(ui: &mut egui::Ui, theme: &Theme, shell: &mut Shell) {
         shell.tab = FeedTab::Following;
     }
 
-    // Переключатель языка живёт в оболочке до появления экрана настроек.
-    let switch = Rect::from_min_size(pos2(rect.max.x - 36.0, center_y - 11.0), vec2(36.0, 22.0));
-    let switch_response = ui.interact(switch, Id::unique("westfolk_lang"), Sense::click());
-    ui.painter().text(
-        switch.center(),
-        Align2::CENTER_CENTER,
-        lang.other_code(),
-        theme::Theme::font(theme::FONT_SMALL),
-        if switch_response.hovered() {
-            theme.text
-        } else {
-            theme.text_dim
-        },
-    );
-    if switch_response.clicked() {
-        shell.lang = lang.toggled();
+    let menu_rect = Rect::from_center_size(pos2(rect.max.x - 22.0, center_y), vec2(28.0, 28.0));
+    if widgets::menu_button(ui, menu_rect, theme).clicked() {
+        shell.screen = Screen::Settings;
     }
 }
 
-fn bottom_bar(ui: &mut egui::Ui, theme: &Theme, shell: &mut Shell) {
+fn settings_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), theme::TAB_BAR_HEIGHT),
+        Sense::hover(),
+    );
+
+    let back_rect =
+        Rect::from_center_size(pos2(rect.min.x + 22.0, rect.center().y), vec2(28.0, 28.0));
+    if widgets::back_button(ui, back_rect, theme).clicked() {
+        shell.screen = Screen::Feed;
+    }
+
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        tr(lang, Text::Settings),
+        theme::Theme::bold(theme::FONT_TAB),
+        theme.text,
+    );
+}
+
+fn bottom_bar(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
     let (rect, _) = ui.allocate_exact_size(
         vec2(ui.available_width(), theme::NAV_BAR_HEIGHT),
         Sense::hover(),
@@ -174,12 +218,15 @@ fn bottom_bar(ui: &mut egui::Ui, theme: &Theme, shell: &mut Shell) {
             pos2(rect.min.x + cell_width * index as f32, rect.min.y),
             vec2(cell_width, rect.height()),
         );
-        let response = ui.interact(cell, Id::unique(("westfolk_nav", index)), Sense::click());
+        let response = ui.interact(
+            cell,
+            egui::Id::unique(("westfolk_nav", index)),
+            Sense::click(),
+        );
 
         if *item == Nav::Create {
             create_button(ui, cell.center(), theme);
         } else {
-            let label = tr(shell.lang, nav_text(*item));
             let color = if shell.nav == *item {
                 theme.text
             } else {
@@ -188,7 +235,7 @@ fn bottom_bar(ui: &mut egui::Ui, theme: &Theme, shell: &mut Shell) {
             ui.painter().text(
                 cell.center(),
                 Align2::CENTER_CENTER,
-                label,
+                tr(lang, nav_text(*item)),
                 theme::Theme::font(theme::FONT_NAV),
                 color,
             );
@@ -211,7 +258,7 @@ fn nav_text(nav: Nav) -> Text {
 }
 
 /// Кнопка создания: белый скруглённый прямоугольник с красной и циановой тенью.
-fn create_button(ui: &mut egui::Ui, center: egui::Pos2, theme: &Theme) {
+fn create_button(ui: &mut Ui, center: egui::Pos2, theme: &Theme) {
     let size = vec2(42.0, 28.0);
     let radius = CornerRadius::same(theme::RADIUS_MD);
 
@@ -243,59 +290,5 @@ fn create_button(ui: &mut egui::Ui, center: egui::Pos2, theme: &Theme) {
             pos2(center.x, center.y + half),
         ],
         stroke,
-    );
-}
-
-fn body(ui: &mut egui::Ui, theme: &Theme, shell: &mut Shell) {
-    let available = ui.available_rect_before_wrap();
-    let desktop = available.width() >= theme::DESKTOP_BREAKPOINT;
-    let column_width = if desktop {
-        theme::PHONE_WIDTH
-    } else {
-        available.width()
-    };
-    let column = Rect::from_center_size(
-        available.center(),
-        vec2(column_width.min(available.width()), available.height()),
-    );
-
-    let mut column_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(column)
-            .layout(egui::Layout::top_down(egui::Align::Center)),
-    );
-
-    column_ui.add_space(48.0);
-    column_ui.label(
-        egui::RichText::new(tr(shell.lang, Text::ShellTitle))
-            .size(theme::FONT_TITLE)
-            .color(theme.text),
-    );
-    column_ui.add_space(8.0);
-
-    if desktop {
-        column_ui.label(
-            egui::RichText::new(tr(shell.lang, Text::DesktopHint))
-                .size(theme::FONT_SMALL)
-                .color(theme.cyan),
-        );
-        column_ui.add_space(12.0);
-    }
-
-    column_ui.set_max_width(column_width.min(available.width()) - 48.0);
-    column_ui.label(
-        egui::RichText::new(tr(shell.lang, Text::ShellBody))
-            .size(theme::FONT_BODY)
-            .color(theme.text_dim),
-    );
-    column_ui.add_space(20.0);
-    column_ui.label(
-        egui::RichText::new(format!(
-            "westfolk {} {}",
-            env!("CARGO_PKG_VERSION"),
-            tr(shell.lang, Text::Version)
-        ))
-        .size(theme::FONT_SMALL)
-        .color(theme.text_dim),
     );
 }
