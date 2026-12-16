@@ -1,3 +1,13 @@
+# Rust
+/target
+
+# Локальные данные мира (база, кэш, экспорт)
+*.db
+*.db-shm
+*.db-wal
+/export/
+
+# Секреты
 .env
 .env.*
 *.local
@@ -8,3 +18,6 @@ Thumbs.db
 *.swp
 .idea/
 .vscode/
+
+# Служебные данные агента
+.qwen/

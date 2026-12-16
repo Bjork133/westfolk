@@ -1,0 +1,17 @@
+[package]
+name = "westfolk-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Бинарь westfolk: окно, цикл событий, связка крейтов"
+
+[dependencies]
+westfolk-ui.workspace = true
+eframe.workspace = true
+egui.workspace = true
+
+[[bin]]
+name = "westfolk"
+path = "src/main.rs"
