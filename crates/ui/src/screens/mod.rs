@@ -2,6 +2,7 @@
 
 pub mod editor;
 pub mod feed;
+pub mod inbox;
 pub mod profile;
 pub mod search;
 pub mod settings;

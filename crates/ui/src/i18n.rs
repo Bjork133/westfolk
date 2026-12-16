@@ -122,6 +122,10 @@ pub enum Text {
     Authors,
     Videos,
     NothingFound,
+    NotifLike,
+    NotifComment,
+    NotifFollow,
+    InboxEmpty,
 }
 
 /// Подпись темы генератора.
@@ -405,6 +409,22 @@ pub fn tr(lang: Lang, key: Text) -> &'static str {
         Text::NothingFound => match lang {
             Lang::Ru => "Ничего не нашлось",
             Lang::En => "Nothing found",
+        },
+        Text::NotifLike => match lang {
+            Lang::Ru => "лайкнул ваше видео",
+            Lang::En => "liked your video",
+        },
+        Text::NotifComment => match lang {
+            Lang::Ru => "прокомментировал ваше видео",
+            Lang::En => "commented on your video",
+        },
+        Text::NotifFollow => match lang {
+            Lang::Ru => "подписался на вас",
+            Lang::En => "followed you",
+        },
+        Text::InboxEmpty => match lang {
+            Lang::Ru => "Пока тихо. Опубликуй видео — начнут реагировать.",
+            Lang::En => "Quiet so far. Publish a video and they will react.",
         },
     }
 }

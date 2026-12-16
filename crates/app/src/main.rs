@@ -6,10 +6,11 @@ use std::sync::Arc;
 use eframe::egui;
 use eframe::wgpu;
 use westfolk_core::{Key, Settings, SoundRecipe, Theme, VideoParams, WorldSeed, text};
-use westfolk_db::{Db, InteractionState, NewVideo, World, default_db_path};
+use westfolk_db::{Db, InteractionState, NewVideo, NotificationKind, World, default_db_path};
 use westfolk_gfx::FrameOptions;
 use westfolk_sim::feed::{FeedEntry, engage, materialize};
 use westfolk_ui::Icons;
+use westfolk_ui::screens::inbox::{InboxAction, InboxItem, InboxKind};
 use westfolk_ui::screens::profile::{ProfileAction, ProfileTile, ProfileView};
 use westfolk_ui::screens::search::{SearchAction, SearchAuthor, SearchVideo, SearchView};
 use westfolk_ui::screens::{CommentView, CommentsOutcome, CommentsSheet, FeedAction, FeedFrame};
@@ -161,6 +162,7 @@ struct Westfolk {
     editor_started: f64,
     search: SearchView,
     search_done: String,
+    inbox: Vec<InboxItem>,
 }
 
 impl Westfolk {
@@ -243,7 +245,30 @@ impl Westfolk {
             editor_started: 0.0,
             search: SearchView::default(),
             search_done: String::new(),
+            inbox: Vec::new(),
         }
+    }
+
+    /// Загружает входящие и открывает экран.
+    fn open_inbox(&mut self) {
+        self.inbox = self
+            .db
+            .notifications(self.user_id, 100)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| InboxItem {
+                kind: match row.kind {
+                    NotificationKind::Like => InboxKind::Like,
+                    NotificationKind::Comment => InboxKind::Comment,
+                    NotificationKind::Follow => InboxKind::Follow,
+                },
+                author: row.author_name,
+                body: row.body,
+                at: row.at,
+                video_id: row.video_id,
+            })
+            .collect();
+        self.shell.screen = Screen::Inbox;
     }
 
     /// Перезапрашивает поиск по текущей строке.
@@ -679,6 +704,7 @@ impl eframe::App for Westfolk {
                 editor: self.editor.as_mut(),
                 editor_frame,
                 search: Some(&mut self.search),
+                inbox: Some((&self.inbox, now_unix())),
             },
         );
 
@@ -708,6 +734,7 @@ impl eframe::App for Westfolk {
 
         match outcome.nav_clicked {
             Some(Nav::Profile) => self.open_profile(self.user_id),
+            Some(Nav::Inbox) => self.open_inbox(),
             Some(Nav::Home) => self.shell.screen = Screen::Feed,
             Some(Nav::Create) => {
                 let key = WorldSeed::random().key();
@@ -729,6 +756,10 @@ impl eframe::App for Westfolk {
             Some(SearchAction::OpenAuthor(author_id)) => self.open_profile(author_id),
             Some(SearchAction::OpenVideo(video_id)) => self.open_video(video_id),
             None => {}
+        }
+
+        if let Some(InboxAction::OpenVideo(video_id)) = outcome.inbox {
+            self.open_video(video_id);
         }
 
         match outcome.feed.comments {

@@ -713,6 +713,69 @@ impl Db {
     }
 }
 
+/// Событие для экрана «Входящие».
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotificationKind {
+    Like,
+    Comment,
+    Follow,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotificationRow {
+    pub kind: NotificationKind,
+    pub author_name: String,
+    pub video_id: Option<i64>,
+    pub body: Option<String>,
+    pub at: i64,
+}
+
+impl Db {
+    /// Уведомления пользователю: лайки и комменты на его видео плюс подписки
+    /// на него. Отдельной таблицы нет — события выводятся из существующих.
+    pub fn notifications(&self, user_id: i64, limit: u32) -> Result<Vec<NotificationRow>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT kind, author_name, video_id, body, at FROM (
+                SELECT 'like' AS kind, a.name AS author_name, l.video_id AS video_id,
+                       NULL AS body, l.created_at AS at
+                FROM likes l
+                JOIN videos v ON v.id = l.video_id
+                JOIN authors a ON a.id = l.actor_id
+                WHERE v.author_id = ?1 AND l.actor_id != ?1
+                UNION ALL
+                SELECT 'comment', a.name, c.video_id, c.body, c.created_at
+                FROM comments c
+                JOIN videos v ON v.id = c.video_id
+                JOIN authors a ON a.id = c.author_id
+                WHERE v.author_id = ?1 AND c.author_id != ?1
+                UNION ALL
+                SELECT 'follow', a.name, NULL, NULL, f.created_at
+                FROM follows f
+                JOIN authors a ON a.id = f.follower_id
+                WHERE f.followee_id = ?1
+             )
+             ORDER BY at DESC
+             LIMIT ?2",
+        )?;
+        let rows = statement.query_map(rusqlite::params![user_id, limit], |row| {
+            let kind: String = row.get(0)?;
+            Ok(NotificationRow {
+                kind: match kind.as_str() {
+                    "comment" => NotificationKind::Comment,
+                    "follow" => NotificationKind::Follow,
+                    _ => NotificationKind::Like,
+                },
+                author_name: row.get(1)?,
+                video_id: row.get(2)?,
+                body: row.get(3)?,
+                at: row.get(4)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(DbError::from)
+    }
+}
+
 fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1115,5 +1178,52 @@ mod search_tests {
         let hits = db.search_videos("тег", 10).expect("поиск");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].caption, "#тег раз");
+    }
+}
+
+#[cfg(test)]
+mod inbox_tests {
+    use super::*;
+
+    #[test]
+    fn notifications_cover_likes_comments_and_follows() {
+        let db = Db::open_in_memory().expect("база");
+        let user = db.ensure_user("я", 0).expect("пользователь");
+        let author = db
+            .ensure_author("inbox-key", "ник", "feed", 0)
+            .expect("автор");
+
+        let video = db
+            .ensure_video(&NewVideo {
+                author_id: user,
+                video_key: "user-video",
+                period_index: 0,
+                slot: 0,
+                content_type: "video",
+                theme: "noise",
+                duration_ms: 15_000,
+                params_json: "{}",
+                caption: "моё",
+                source: "user",
+                created_at: 10,
+            })
+            .expect("видео");
+
+        db.set_like(video, author, true).expect("лайк");
+        db.add_comment(video, author, "круто").expect("коммент");
+        db.set_follow(author, user, true).expect("подписка");
+        // Свой лайк не должен попадать во входящие.
+        db.set_like(video, user, true).expect("свой лайк");
+
+        let rows = db.notifications(user, 50).expect("входящие");
+        assert_eq!(rows.len(), 3, "ожидались лайк, коммент и подписка");
+        assert!(rows.iter().any(|row| row.kind == NotificationKind::Like));
+        assert!(rows.iter().any(|row| row.kind == NotificationKind::Comment));
+        assert!(rows.iter().any(|row| row.kind == NotificationKind::Follow));
+        assert!(rows.iter().all(|row| row.author_name == "ник"));
+        assert!(
+            rows.iter().any(|row| row.body.as_deref() == Some("круто")),
+            "текст коммента не попал во входящие"
+        );
     }
 }

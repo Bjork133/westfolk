@@ -10,6 +10,7 @@ use crate::i18n::{self, Lang, Text, tr};
 use crate::icons::Icons;
 use crate::screens;
 use crate::screens::editor::{self, EditorAction};
+use crate::screens::inbox::{InboxAction, InboxItem};
 use crate::screens::profile::{ProfileAction, ProfileView};
 use crate::screens::search::{SearchAction, SearchView};
 use crate::screens::{CommentsSheet, FeedFrame, FeedResponse};
@@ -38,6 +39,7 @@ pub enum Screen {
     Profile,
     Editor,
     Search,
+    Inbox,
 }
 
 pub struct Shell {
@@ -71,6 +73,7 @@ pub struct Outcome {
     pub profile: Option<ProfileAction>,
     pub editor: Option<EditorAction>,
     pub search: Option<SearchAction>,
+    pub inbox: Option<InboxAction>,
 }
 
 /// Всё, что приложение передаёт в кадр: данные мира и состояние оверлеев.
@@ -85,6 +88,7 @@ pub struct View<'a> {
     pub editor: Option<&'a mut VideoParams>,
     pub editor_frame: Option<FeedFrame>,
     pub search: Option<&'a mut SearchView>,
+    pub inbox: Option<(&'a [InboxItem], i64)>,
 }
 
 /// Рисует кадр и возвращает то, на что приложению нужно отреагировать.
@@ -100,6 +104,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
         editor,
         editor_frame,
         search,
+        inbox,
     } = view;
     let theme = theme::DARK;
     let lang = i18n::resolve(settings.lang);
@@ -109,6 +114,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
     let mut profile_action = None;
     let mut editor_action = None;
     let mut search_action = None;
+    let mut inbox_action = None;
 
     egui::Panel::top("westfolk_tabs")
         .exact_size(theme::TAB_BAR_HEIGHT)
@@ -120,9 +126,10 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
             Screen::Profile => profile_top(ui, &theme, shell, lang),
             Screen::Editor => editor_top(ui, &theme, shell, lang),
             Screen::Search => search_top(ui, &theme, shell, lang),
+            Screen::Inbox => inbox_top(ui, &theme, shell, lang),
         });
 
-    if matches!(shell.screen, Screen::Feed | Screen::Profile) {
+    if matches!(shell.screen, Screen::Feed | Screen::Profile | Screen::Inbox) {
         egui::Panel::bottom("westfolk_nav")
             .exact_size(theme::NAV_BAR_HEIGHT)
             .show_separator_line(false)
@@ -151,6 +158,11 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
                 search_action = action;
             }
         }
+        Screen::Inbox => {
+            if let Some((items, now)) = inbox {
+                inbox_action = screens::inbox::show(ui, &theme, lang, now, items, icons);
+            }
+        }
     });
 
     Outcome {
@@ -160,6 +172,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
         profile: profile_action,
         editor: editor_action,
         search: search_action,
+        inbox: inbox_action,
     }
 }
 
@@ -251,6 +264,27 @@ fn feed_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
     if widgets::menu_button(ui, menu_rect, theme).clicked() {
         shell.screen = Screen::Settings;
     }
+}
+
+fn inbox_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), theme::TAB_BAR_HEIGHT),
+        Sense::hover(),
+    );
+
+    let back_rect =
+        Rect::from_center_size(pos2(rect.min.x + 22.0, rect.center().y), vec2(28.0, 28.0));
+    if widgets::back_button(ui, back_rect, theme).clicked() {
+        shell.screen = Screen::Feed;
+    }
+
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        tr(lang, Text::Inbox),
+        theme::Theme::bold(theme::FONT_TAB),
+        theme.text,
+    );
 }
 
 fn search_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
