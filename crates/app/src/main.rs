@@ -9,6 +9,7 @@ use westfolk_core::{Key, Settings, SoundRecipe, VideoParams, WorldSeed};
 use westfolk_db::{Db, InteractionState, World, default_db_path};
 use westfolk_gfx::FrameOptions;
 use westfolk_sim::feed::{FeedEntry, materialize};
+use westfolk_ui::Icons;
 use westfolk_ui::screens::profile::{ProfileAction, ProfileTile, ProfileView};
 use westfolk_ui::screens::{CommentView, CommentsOutcome, CommentsSheet, FeedAction, FeedFrame};
 use westfolk_ui::shell::{self, Nav, Screen, Shell};
@@ -154,6 +155,7 @@ struct Westfolk {
     last_tick: f64,
     profile: Option<ProfileView>,
     profile_author: i64,
+    icons: Icons,
 }
 
 impl Westfolk {
@@ -211,6 +213,8 @@ impl Westfolk {
             }
         };
 
+        let icons = Icons::load(&cc.egui_ctx);
+
         Self {
             shell: Shell::new(),
             settings,
@@ -229,6 +233,7 @@ impl Westfolk {
             last_tick: 0.0,
             profile: None,
             profile_author: 0,
+            icons,
         }
     }
 
@@ -506,6 +511,7 @@ impl eframe::App for Westfolk {
                 frame: feed_frame,
                 sheet: self.sheet.as_mut(),
                 profile: self.profile.as_ref(),
+                icons: Some(&self.icons),
             },
         );
 

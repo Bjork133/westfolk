@@ -10,6 +10,7 @@ use egui::{
 };
 
 use crate::i18n::{Lang, Text, theme_text, tr};
+use crate::icons::{IconKind, Icons};
 use crate::screens::{CommentsOutcome, CommentsSheet, FeedAction, FeedFrame, FeedResponse};
 use crate::theme::{self, Theme};
 
@@ -19,6 +20,7 @@ pub fn show(
     lang: Lang,
     frame: Option<FeedFrame>,
     sheet: Option<&mut CommentsSheet>,
+    icons: Option<&Icons>,
 ) -> FeedResponse {
     let mut response = FeedResponse::default();
     let available = ui.available_rect_before_wrap();
@@ -49,7 +51,7 @@ pub fn show(
         Color32::WHITE,
     );
 
-    response.action = rail(ui, theme, &frame, rect);
+    response.action = rail(ui, theme, &frame, rect, icons);
     caption(ui, theme, lang, &frame, rect);
     progress(ui, &frame, rect);
 
@@ -60,7 +62,13 @@ pub fn show(
     response
 }
 
-fn rail(ui: &mut Ui, theme: &Theme, frame: &FeedFrame, rect: Rect) -> Option<FeedAction> {
+fn rail(
+    ui: &mut Ui,
+    theme: &Theme,
+    frame: &FeedFrame,
+    rect: Rect,
+    icons: Option<&Icons>,
+) -> Option<FeedAction> {
     let x = rect.max.x - 26.0;
     let step = 58.0;
     let bottom = rect.max.y - 118.0;
@@ -115,7 +123,19 @@ fn rail(ui: &mut Ui, theme: &Theme, frame: &FeedFrame, rect: Rect) -> Option<Fee
         } else {
             Color32::WHITE
         };
-        draw_icon(ui, icon, center, 28.0, color);
+        let texture = icons.and_then(|icons| {
+            icon_kind(icon).and_then(|kind| icons.texture(kind).map(|texture| texture.id()))
+        });
+        if let Some(texture) = texture {
+            ui.painter().image(
+                texture,
+                Rect::from_center_size(center, vec2(28.0, 28.0)),
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                color,
+            );
+        } else {
+            draw_icon(ui, icon, center, 28.0, color);
+        }
         if count > 0 {
             ui.painter().text(
                 pos2(center.x, center.y + 20.0),
@@ -382,6 +402,15 @@ enum Icon {
     Comment,
     Bookmark,
     Share,
+}
+
+fn icon_kind(icon: Icon) -> Option<IconKind> {
+    match icon {
+        Icon::Heart => Some(IconKind::Heart),
+        Icon::Comment => Some(IconKind::Comment),
+        Icon::Share => Some(IconKind::Share),
+        Icon::Bookmark => None,
+    }
 }
 
 fn draw_icon(ui: &mut Ui, icon: Icon, center: egui::Pos2, size: f32, color: Color32) {

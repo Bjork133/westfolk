@@ -7,6 +7,7 @@ use egui::{Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
 use westfolk_core::Settings;
 
 use crate::i18n::{self, Lang, Text, tr};
+use crate::icons::Icons;
 use crate::screens;
 use crate::screens::profile::{ProfileAction, ProfileView};
 use crate::screens::{CommentsSheet, FeedFrame, FeedResponse};
@@ -74,6 +75,7 @@ pub struct View<'a> {
     pub frame: Option<FeedFrame>,
     pub sheet: Option<&'a mut CommentsSheet>,
     pub profile: Option<&'a ProfileView>,
+    pub icons: Option<&'a Icons>,
 }
 
 /// Рисует кадр и возвращает то, на что приложению нужно отреагировать.
@@ -85,6 +87,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
         frame,
         sheet,
         profile,
+        icons,
     } = view;
     let theme = theme::DARK;
     let lang = i18n::resolve(settings.lang);
@@ -112,7 +115,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
     }
 
     egui::CentralPanel::default().show(ui, |ui| match shell.screen {
-        Screen::Feed => feed = screens::feed::show(ui, &theme, lang, frame, sheet),
+        Screen::Feed => feed = screens::feed::show(ui, &theme, lang, frame, sheet, icons),
         Screen::Settings => {
             changed = screens::settings::show(ui, &theme, lang, settings, seed_hex, epoch);
         }
