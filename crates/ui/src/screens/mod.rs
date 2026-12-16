@@ -3,6 +3,7 @@
 pub mod editor;
 pub mod feed;
 pub mod profile;
+pub mod search;
 pub mod settings;
 
 /// Кадр ленты: текстура генератора и всё, что рисуется поверх.

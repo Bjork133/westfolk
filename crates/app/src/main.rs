@@ -5,12 +5,13 @@ use std::sync::Arc;
 
 use eframe::egui;
 use eframe::wgpu;
-use westfolk_core::{Key, Settings, SoundRecipe, VideoParams, WorldSeed, text};
+use westfolk_core::{Key, Settings, SoundRecipe, Theme, VideoParams, WorldSeed, text};
 use westfolk_db::{Db, InteractionState, NewVideo, World, default_db_path};
 use westfolk_gfx::FrameOptions;
 use westfolk_sim::feed::{FeedEntry, engage, materialize};
 use westfolk_ui::Icons;
 use westfolk_ui::screens::profile::{ProfileAction, ProfileTile, ProfileView};
+use westfolk_ui::screens::search::{SearchAction, SearchAuthor, SearchVideo, SearchView};
 use westfolk_ui::screens::{CommentView, CommentsOutcome, CommentsSheet, FeedAction, FeedFrame};
 use westfolk_ui::shell::{self, Nav, Screen, Shell};
 use westfolk_ui::theme;
@@ -158,6 +159,8 @@ struct Westfolk {
     icons: Icons,
     editor: Option<VideoParams>,
     editor_started: f64,
+    search: SearchView,
+    search_done: String,
 }
 
 impl Westfolk {
@@ -238,6 +241,75 @@ impl Westfolk {
             icons,
             editor: None,
             editor_started: 0.0,
+            search: SearchView::default(),
+            search_done: String::new(),
+        }
+    }
+
+    /// Перезапрашивает поиск по текущей строке.
+    fn run_search(&mut self) {
+        let query = self.search.query.trim().to_owned();
+        self.search_done = query.clone();
+        if query.is_empty() {
+            self.search.authors.clear();
+            self.search.videos.clear();
+            return;
+        }
+
+        self.search.authors = self
+            .db
+            .search_authors(&query, 10)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|hit| SearchAuthor {
+                id: hit.id,
+                name: hit.name,
+                followers: hit.followers,
+                avatar: hit
+                    .author_key
+                    .as_deref()
+                    .map(avatar_color)
+                    .unwrap_or([90, 90, 90]),
+            })
+            .collect();
+
+        self.search.videos = self
+            .db
+            .search_videos(&query, 20)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| SearchVideo {
+                id: row.id,
+                caption: row.caption,
+                theme: Theme::from_name(&row.theme).unwrap_or(Theme::Noise),
+                duration_ms: row.duration_ms,
+            })
+            .collect();
+    }
+
+    /// Открывает найденное видео в ленте.
+    fn open_video(&mut self, video_id: i64) {
+        if let Some(index) = self
+            .feed
+            .entries
+            .iter()
+            .position(|entry| entry.video_id == video_id)
+        {
+            self.feed.index = index;
+            self.feed.started = 0.0;
+            self.shell.screen = Screen::Feed;
+        } else {
+            self.reload_feed();
+            if let Some(index) = self
+                .feed
+                .entries
+                .iter()
+                .position(|entry| entry.video_id == video_id)
+            {
+                self.feed.index = index;
+                self.feed.started = 0.0;
+                self.shell.screen = Screen::Feed;
+            }
         }
     }
 
@@ -486,6 +558,10 @@ impl Westfolk {
 
 impl eframe::App for Westfolk {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if self.shell.screen == Screen::Search && self.search.query.trim() != self.search_done {
+            self.run_search();
+        }
+
         let now = ui.input(|input| input.time);
         if now - self.last_tick > 60.0 {
             self.last_tick = now;
@@ -602,6 +678,7 @@ impl eframe::App for Westfolk {
                 icons: Some(&self.icons),
                 editor: self.editor.as_mut(),
                 editor_frame,
+                search: Some(&mut self.search),
             },
         );
 
@@ -646,6 +723,12 @@ impl eframe::App for Westfolk {
             Some(westfolk_ui::screens::editor::EditorAction::Publish)
         ) {
             self.publish();
+        }
+
+        match outcome.search {
+            Some(SearchAction::OpenAuthor(author_id)) => self.open_profile(author_id),
+            Some(SearchAction::OpenVideo(video_id)) => self.open_video(video_id),
+            None => {}
         }
 
         match outcome.feed.comments {

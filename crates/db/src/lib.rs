@@ -669,6 +669,50 @@ impl Db {
     }
 }
 
+/// Автор в результатах поиска.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorHit {
+    pub id: i64,
+    pub name: String,
+    pub author_key: Option<String>,
+    pub followers: i64,
+}
+
+impl Db {
+    pub fn search_authors(&self, query: &str, limit: u32) -> Result<Vec<AuthorHit>> {
+        let pattern = format!("%{}%", query.trim());
+        let mut statement = self.conn.prepare_cached(
+            "SELECT a.id, a.name, a.author_key,
+                    (SELECT count(*) FROM follows f WHERE f.followee_id = a.id)
+             FROM authors a
+             WHERE a.is_user = 0 AND a.name LIKE ?1 COLLATE NOCASE
+             ORDER BY (SELECT count(*) FROM follows f WHERE f.followee_id = a.id) DESC
+             LIMIT ?2",
+        )?;
+        let rows = statement.query_map(rusqlite::params![pattern, limit], |row| {
+            Ok(AuthorHit {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                author_key: row.get(2)?,
+                followers: row.get(3)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(DbError::from)
+    }
+
+    pub fn search_videos(&self, query: &str, limit: u32) -> Result<Vec<VideoRow>> {
+        let pattern = format!("%{}%", query.trim());
+        self.video_rows(
+            "SELECT id, author_id, video_key, theme, duration_ms, params, caption, created_at
+             FROM videos
+             WHERE caption LIKE ?1 COLLATE NOCASE
+             ORDER BY created_at DESC LIMIT ?2",
+            rusqlite::params![pattern, limit],
+        )
+    }
+}
+
 fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1016,5 +1060,60 @@ mod profile_tests {
         db.set_like(video, user, true).expect("лайк");
         let liked = db.liked_videos(user, 10).expect("лайки");
         assert_eq!(liked.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    #[test]
+    fn search_finds_authors_by_substring_and_skips_user() {
+        let db = Db::open_in_memory().expect("база");
+        let author = db
+            .ensure_author("search-key", "абв_где", "feed", 0)
+            .expect("автор");
+        db.ensure_user("я", 0).expect("пользователь");
+
+        let hits = db.search_authors("абв", 10).expect("поиск");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, author);
+
+        let by_user = db.search_authors("я", 10).expect("поиск");
+        assert!(
+            by_user.iter().all(|hit| hit.name != "я"),
+            "пользователь не должен попадать в поиск авторов"
+        );
+        assert!(
+            db.search_authors("неттакого", 10)
+                .expect("поиск")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn search_finds_videos_by_caption() {
+        let db = Db::open_in_memory().expect("база");
+        let author = db.ensure_author("k", "ник", "feed", 0).expect("автор");
+        for (key, caption) in [("v1", "#тег раз"), ("v2", "без метки")] {
+            db.ensure_video(&NewVideo {
+                author_id: author,
+                video_key: key,
+                period_index: 0,
+                slot: 0,
+                content_type: "video",
+                theme: "noise",
+                duration_ms: 15_000,
+                params_json: "{}",
+                caption,
+                source: "test",
+                created_at: 0,
+            })
+            .expect("видео");
+        }
+
+        let hits = db.search_videos("тег", 10).expect("поиск");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].caption, "#тег раз");
     }
 }

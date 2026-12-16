@@ -11,6 +11,7 @@ use crate::icons::Icons;
 use crate::screens;
 use crate::screens::editor::{self, EditorAction};
 use crate::screens::profile::{ProfileAction, ProfileView};
+use crate::screens::search::{SearchAction, SearchView};
 use crate::screens::{CommentsSheet, FeedFrame, FeedResponse};
 use crate::theme::{self, Theme};
 use crate::widgets;
@@ -36,6 +37,7 @@ pub enum Screen {
     Settings,
     Profile,
     Editor,
+    Search,
 }
 
 pub struct Shell {
@@ -68,6 +70,7 @@ pub struct Outcome {
     pub nav_clicked: Option<Nav>,
     pub profile: Option<ProfileAction>,
     pub editor: Option<EditorAction>,
+    pub search: Option<SearchAction>,
 }
 
 /// Всё, что приложение передаёт в кадр: данные мира и состояние оверлеев.
@@ -81,6 +84,7 @@ pub struct View<'a> {
     pub icons: Option<&'a Icons>,
     pub editor: Option<&'a mut VideoParams>,
     pub editor_frame: Option<FeedFrame>,
+    pub search: Option<&'a mut SearchView>,
 }
 
 /// Рисует кадр и возвращает то, на что приложению нужно отреагировать.
@@ -95,6 +99,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
         icons,
         editor,
         editor_frame,
+        search,
     } = view;
     let theme = theme::DARK;
     let lang = i18n::resolve(settings.lang);
@@ -103,6 +108,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
     let mut nav_clicked = None;
     let mut profile_action = None;
     let mut editor_action = None;
+    let mut search_action = None;
 
     egui::Panel::top("westfolk_tabs")
         .exact_size(theme::TAB_BAR_HEIGHT)
@@ -113,6 +119,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
             Screen::Settings => settings_top(ui, &theme, shell, lang),
             Screen::Profile => profile_top(ui, &theme, shell, lang),
             Screen::Editor => editor_top(ui, &theme, shell, lang),
+            Screen::Search => search_top(ui, &theme, shell, lang),
         });
 
     if matches!(shell.screen, Screen::Feed | Screen::Profile) {
@@ -138,6 +145,12 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
                 editor_action = editor::show(ui, &theme, lang, params, editor_frame);
             }
         }
+        Screen::Search => {
+            if let Some(view) = search {
+                let (_, action) = screens::search::show(ui, &theme, lang, view);
+                search_action = action;
+            }
+        }
     });
 
     Outcome {
@@ -146,6 +159,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
         nav_clicked,
         profile: profile_action,
         editor: editor_action,
+        search: search_action,
     }
 }
 
@@ -228,10 +242,36 @@ fn feed_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
         shell.tab = FeedTab::Following;
     }
 
+    let search_rect = Rect::from_center_size(pos2(rect.max.x - 56.0, center_y), vec2(28.0, 28.0));
+    if widgets::search_button(ui, search_rect, theme).clicked() {
+        shell.screen = Screen::Search;
+    }
+
     let menu_rect = Rect::from_center_size(pos2(rect.max.x - 22.0, center_y), vec2(28.0, 28.0));
     if widgets::menu_button(ui, menu_rect, theme).clicked() {
         shell.screen = Screen::Settings;
     }
+}
+
+fn search_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), theme::TAB_BAR_HEIGHT),
+        Sense::hover(),
+    );
+
+    let back_rect =
+        Rect::from_center_size(pos2(rect.min.x + 22.0, rect.center().y), vec2(28.0, 28.0));
+    if widgets::back_button(ui, back_rect, theme).clicked() {
+        shell.screen = Screen::Feed;
+    }
+
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        tr(lang, Text::Search),
+        theme::Theme::bold(theme::FONT_TAB),
+        theme.text,
+    );
 }
 
 fn editor_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {

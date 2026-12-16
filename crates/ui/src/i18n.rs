@@ -118,6 +118,10 @@ pub enum Text {
     Iterations,
     Shapes,
     Publish,
+    SearchHint,
+    Authors,
+    Videos,
+    NothingFound,
 }
 
 /// Подпись темы генератора.
@@ -385,6 +389,22 @@ pub fn tr(lang: Lang, key: Text) -> &'static str {
         Text::Publish => match lang {
             Lang::Ru => "Опубликовать",
             Lang::En => "Publish",
+        },
+        Text::SearchHint => match lang {
+            Lang::Ru => "Поиск авторов и видео",
+            Lang::En => "Search authors and videos",
+        },
+        Text::Authors => match lang {
+            Lang::Ru => "Авторы",
+            Lang::En => "Authors",
+        },
+        Text::Videos => match lang {
+            Lang::Ru => "Видео",
+            Lang::En => "Videos",
+        },
+        Text::NothingFound => match lang {
+            Lang::Ru => "Ничего не нашлось",
+            Lang::En => "Nothing found",
         },
     }
 }

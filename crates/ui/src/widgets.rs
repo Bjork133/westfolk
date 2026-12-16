@@ -30,6 +30,27 @@ pub fn menu_button(ui: &mut Ui, rect: Rect, theme: &Theme) -> Response {
     response
 }
 
+/// Лупа — вход в поиск.
+pub fn search_button(ui: &mut Ui, rect: Rect, theme: &Theme) -> Response {
+    let response = ui.interact(rect, Id::unique("westfolk_search"), Sense::click());
+    let color = if response.hovered() {
+        theme.text
+    } else {
+        theme.text_dim
+    };
+    let center = pos2(rect.center().x - 1.5, rect.center().y - 1.5);
+    ui.painter()
+        .circle_stroke(center, 6.0, Stroke::new(1.6, color));
+    ui.painter().line_segment(
+        [
+            pos2(center.x + 4.5, center.y + 4.5),
+            pos2(center.x + 9.0, center.y + 9.0),
+        ],
+        Stroke::new(1.6, color),
+    );
+    response
+}
+
 /// Шеврон влево — возврат с экрана настроек.
 pub fn back_button(ui: &mut Ui, rect: Rect, theme: &Theme) -> Response {
     let response = ui.interact(rect, Id::unique("westfolk_back"), Sense::click());
