@@ -134,7 +134,7 @@ fn rail(ui: &mut Ui, theme: &Theme, frame: &FeedFrame, rect: Rect) -> Option<Fee
     let avatar_center = pos2(x, bottom - step * 5.0 - 12.0);
     let avatar = Color32::from_rgb(frame.avatar[0], frame.avatar[1], frame.avatar[2]);
     let avatar_hit = ui.interact(
-        Rect::from_center_size(avatar_center, vec2(48.0, 60.0)),
+        Rect::from_center_size(avatar_center, vec2(44.0, 44.0)),
         egui::Id::unique("westfolk_rail_author"),
         Sense::click(),
     );
@@ -145,8 +145,16 @@ fn rail(ui: &mut Ui, theme: &Theme, frame: &FeedFrame, rect: Rect) -> Option<Fee
         Stroke::new(1.5, Color32::from_white_alpha(160)),
     );
 
+    if avatar_hit.clicked() {
+        action = Some(FeedAction::OpenAuthor);
+    }
     if !frame.following {
         let badge = pos2(avatar_center.x, avatar_center.y + 20.0);
+        let badge_hit = ui.interact(
+            Rect::from_center_size(badge, vec2(20.0, 20.0)),
+            egui::Id::unique("westfolk_rail_follow"),
+            Sense::click(),
+        );
         ui.painter().circle_filled(badge, 9.0, theme.red);
         let plus = Stroke::new(1.8, Color32::WHITE);
         ui.painter().line_segment(
@@ -157,9 +165,9 @@ fn rail(ui: &mut Ui, theme: &Theme, frame: &FeedFrame, rect: Rect) -> Option<Fee
             [pos2(badge.x, badge.y - 4.0), pos2(badge.x, badge.y + 4.0)],
             plus,
         );
-    }
-    if avatar_hit.clicked() {
-        action = Some(FeedAction::Follow);
+        if badge_hit.clicked() {
+            action = Some(FeedAction::Follow);
+        }
     }
 
     // Диск звука: вращается вместе с проигрыванием.

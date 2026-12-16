@@ -9,8 +9,9 @@ use westfolk_core::{Key, Settings, SoundRecipe, VideoParams, WorldSeed};
 use westfolk_db::{Db, InteractionState, World, default_db_path};
 use westfolk_gfx::FrameOptions;
 use westfolk_sim::feed::{FeedEntry, materialize};
+use westfolk_ui::screens::profile::{ProfileAction, ProfileTile, ProfileView};
 use westfolk_ui::screens::{CommentView, CommentsOutcome, CommentsSheet, FeedAction, FeedFrame};
-use westfolk_ui::shell::{self, Shell};
+use westfolk_ui::shell::{self, Nav, Screen, Shell};
 use westfolk_ui::theme;
 
 fn main() -> eframe::Result {
@@ -151,6 +152,8 @@ struct Westfolk {
     sound_cache: HashMap<String, Arc<Vec<f32>>>,
     current_sound: Option<String>,
     last_tick: f64,
+    profile: Option<ProfileView>,
+    profile_author: i64,
 }
 
 impl Westfolk {
@@ -224,7 +227,57 @@ impl Westfolk {
             sound_cache: HashMap::new(),
             current_sound: None,
             last_tick: 0.0,
+            profile: None,
+            profile_author: 0,
         }
+    }
+
+    /// Собирает профиль автора (или свой) и открывает экран.
+    fn open_profile(&mut self, author_id: i64) {
+        let Some(card) = self.db.author_card(author_id).ok().flatten() else {
+            return;
+        };
+        let is_user = author_id == self.user_id;
+        let rows = if is_user {
+            self.db.saved_videos(60)
+        } else {
+            self.db.author_videos(author_id, 60)
+        }
+        .unwrap_or_default();
+
+        let tiles = rows
+            .iter()
+            .filter_map(|row| {
+                let params: VideoParams = serde_json::from_str(&row.params_json).ok()?;
+                Some(ProfileTile {
+                    theme: params.theme,
+                    colors: params.palette.colors().map(srgb_bytes),
+                    duration_ms: params.duration_ms,
+                })
+            })
+            .collect();
+
+        let avatar = card
+            .author_key
+            .as_deref()
+            .map(avatar_color)
+            .unwrap_or([90, 90, 90]);
+
+        self.profile = Some(ProfileView {
+            name: card.name,
+            is_user,
+            avatar,
+            followers: self.db.follower_count(author_id).unwrap_or(0),
+            following: self.db.following_count(author_id).unwrap_or(0),
+            likes: self.db.author_likes(author_id).unwrap_or(0),
+            following_author: self
+                .db
+                .is_following(self.user_id, author_id)
+                .unwrap_or(false),
+            tiles,
+        });
+        self.profile_author = author_id;
+        self.shell.screen = Screen::Profile;
     }
 
     /// Включает звук текущего видео, если он ещё не играет.
@@ -314,6 +367,10 @@ impl Westfolk {
                 Ok(())
             }
             FeedAction::Share => Ok(()),
+            FeedAction::OpenAuthor => {
+                self.open_profile(entry.author_id);
+                Ok(())
+            }
         };
         if let Err(err) = result {
             eprintln!("westfolk: действие не сохранилось: {err}");
@@ -442,17 +499,44 @@ impl eframe::App for Westfolk {
         let outcome = shell::show(
             ui,
             &mut self.shell,
-            &mut self.settings,
-            &self.seed_hex,
-            self.epoch,
-            feed_frame,
-            self.sheet.as_mut(),
+            shell::View {
+                settings: &mut self.settings,
+                seed_hex: &self.seed_hex,
+                epoch: self.epoch,
+                frame: feed_frame,
+                sheet: self.sheet.as_mut(),
+                profile: self.profile.as_ref(),
+            },
         );
 
         if let Some(action) = outcome.feed.action {
             if let Some(entry) = entry.as_ref() {
                 self.apply_action(action, entry);
             }
+        }
+
+        match outcome.profile {
+            Some(ProfileAction::Follow) => {
+                let following = self
+                    .profile
+                    .as_ref()
+                    .map(|profile| profile.following_author)
+                    .unwrap_or(false);
+                if let Err(err) = self
+                    .db
+                    .set_follow(self.user_id, self.profile_author, !following)
+                {
+                    eprintln!("westfolk: подписка не сохранилась: {err}");
+                }
+                self.open_profile(self.profile_author);
+            }
+            None => {}
+        }
+
+        match outcome.nav_clicked {
+            Some(Nav::Profile) => self.open_profile(self.user_id),
+            Some(Nav::Home) => self.shell.screen = Screen::Feed,
+            _ => {}
         }
 
         match outcome.feed.comments {
@@ -478,6 +562,20 @@ impl eframe::App for Westfolk {
             }
         }
     }
+}
+
+/// Линейный цвет палитры в байты sRGB для плиток профиля.
+fn srgb_bytes(color: [f32; 3]) -> [u8; 3] {
+    let convert = |value: f32| {
+        let value = value.clamp(0.0, 1.0);
+        let srgb = if value <= 0.003_130_8 {
+            value * 12.92
+        } else {
+            1.055 * value.powf(1.0 / 2.4) - 0.055
+        };
+        (srgb * 255.0).round() as u8
+    };
+    [convert(color[0]), convert(color[1]), convert(color[2])]
 }
 
 fn now_unix() -> i64 {

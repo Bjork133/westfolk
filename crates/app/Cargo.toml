@@ -14,6 +14,7 @@ westfolk-gfx.workspace = true
 westfolk-snd.workspace = true
 westfolk-sim.workspace = true
 westfolk-ui.workspace = true
+serde_json.workspace = true
 eframe.workspace = true
 egui.workspace = true
 

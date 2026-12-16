@@ -565,6 +565,110 @@ impl Db {
     }
 }
 
+/// Карточка автора для экрана профиля.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorCard {
+    pub id: i64,
+    pub name: String,
+    pub author_key: Option<String>,
+    pub popularity: i64,
+}
+
+impl Db {
+    pub fn author_card(&self, author_id: i64) -> Result<Option<AuthorCard>> {
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT id, name, author_key, popularity FROM authors WHERE id = ?1")?;
+        let mut rows = statement.query([author_id])?;
+        Ok(match rows.next()? {
+            Some(row) => Some(AuthorCard {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                author_key: row.get(2)?,
+                popularity: row.get(3)?,
+            }),
+            None => None,
+        })
+    }
+
+    pub fn is_following(&self, follower_id: i64, followee_id: i64) -> Result<bool> {
+        let count: i64 = self.conn.query_row(
+            "SELECT count(*) FROM follows WHERE follower_id = ?1 AND followee_id = ?2",
+            rusqlite::params![follower_id, followee_id],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
+    }
+
+    pub fn follower_count(&self, author_id: i64) -> Result<i64> {
+        self.conn
+            .query_row(
+                "SELECT count(*) FROM follows WHERE followee_id = ?1",
+                [author_id],
+                |row| row.get(0),
+            )
+            .map_err(DbError::from)
+    }
+
+    pub fn following_count(&self, author_id: i64) -> Result<i64> {
+        self.conn
+            .query_row(
+                "SELECT count(*) FROM follows WHERE follower_id = ?1",
+                [author_id],
+                |row| row.get(0),
+            )
+            .map_err(DbError::from)
+    }
+
+    fn video_rows(&self, sql: &str, params: impl rusqlite::Params) -> Result<Vec<VideoRow>> {
+        let mut statement = self.conn.prepare_cached(sql)?;
+        let rows = statement.query_map(params, |row| {
+            Ok(VideoRow {
+                id: row.get(0)?,
+                author_id: row.get(1)?,
+                video_key: row.get(2)?,
+                theme: row.get(3)?,
+                duration_ms: row.get(4)?,
+                params_json: row.get(5)?,
+                caption: row.get(6)?,
+                created_at: row.get(7)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(DbError::from)
+    }
+
+    pub fn author_videos(&self, author_id: i64, limit: u32) -> Result<Vec<VideoRow>> {
+        self.video_rows(
+            "SELECT id, author_id, video_key, theme, duration_ms, params, caption, created_at
+             FROM videos WHERE author_id = ?1
+             ORDER BY created_at DESC, id DESC LIMIT ?2",
+            rusqlite::params![author_id, limit],
+        )
+    }
+
+    pub fn saved_videos(&self, limit: u32) -> Result<Vec<VideoRow>> {
+        self.video_rows(
+            "SELECT v.id, v.author_id, v.video_key, v.theme, v.duration_ms, v.params, v.caption,
+                    v.created_at
+             FROM saved s JOIN videos v ON v.id = s.video_id
+             ORDER BY s.at DESC LIMIT ?1",
+            [limit],
+        )
+    }
+
+    pub fn liked_videos(&self, actor_id: i64, limit: u32) -> Result<Vec<VideoRow>> {
+        self.video_rows(
+            "SELECT v.id, v.author_id, v.video_key, v.theme, v.duration_ms, v.params, v.caption,
+                    v.created_at
+             FROM likes l JOIN videos v ON v.id = l.video_id
+             WHERE l.actor_id = ?1
+             ORDER BY l.created_at DESC LIMIT ?2",
+            rusqlite::params![actor_id, limit],
+        )
+    }
+}
+
 fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -836,5 +940,81 @@ mod interaction_tests {
             )
             .expect("счётчик");
         assert_eq!(count, 1);
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    fn seeded(db: &Db) -> (i64, i64, i64, i64) {
+        let author = db
+            .ensure_author("profile-key", "ник", "feed", 0)
+            .expect("автор");
+        let second = db
+            .ensure_author("profile-key-2", "второй", "feed", 0)
+            .expect("автор");
+        let user = db.ensure_user("я", 0).expect("пользователь");
+        let mut first_video = 0;
+        for (slot, author_id) in [(0, author), (1, author)] {
+            let key = format!("video-{slot}");
+            let video = db
+                .ensure_video(&NewVideo {
+                    author_id,
+                    video_key: &key,
+                    period_index: 0,
+                    slot,
+                    content_type: "video",
+                    theme: "noise",
+                    duration_ms: 20_000,
+                    params_json: "{}",
+                    caption: "подпись",
+                    source: "test",
+                    created_at: i64::from(slot),
+                })
+                .expect("видео");
+            if slot == 0 {
+                first_video = video;
+            }
+        }
+        (author, second, user, first_video)
+    }
+
+    #[test]
+    fn profile_card_and_counts() {
+        let db = Db::open_in_memory().expect("база");
+        let (author, second, user, _) = seeded(&db);
+
+        db.set_follow(user, author, true).expect("подписка");
+        db.set_follow(second, author, true).expect("подписка");
+
+        let card = db
+            .author_card(author)
+            .expect("карточка")
+            .expect("автор есть");
+        assert_eq!(card.name, "ник");
+        assert_eq!(card.author_key.as_deref(), Some("profile-key"));
+        assert_eq!(db.follower_count(author).expect("подписчики"), 2);
+        assert_eq!(db.following_count(user).expect("подписки"), 1);
+        assert!(db.is_following(user, author).expect("проверка"));
+        assert!(!db.is_following(author, user).expect("проверка"));
+    }
+
+    #[test]
+    fn author_and_saved_videos() {
+        let db = Db::open_in_memory().expect("база");
+        let (author, _, user, video) = seeded(&db);
+
+        let videos = db.author_videos(author, 10).expect("видео автора");
+        assert_eq!(videos.len(), 2);
+
+        db.set_saved(video, true).expect("избранное");
+        let saved = db.saved_videos(10).expect("избранное");
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].id, video);
+
+        db.set_like(video, user, true).expect("лайк");
+        let liked = db.liked_videos(user, 10).expect("лайки");
+        assert_eq!(liked.len(), 1);
     }
 }

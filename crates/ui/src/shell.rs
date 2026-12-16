@@ -8,6 +8,7 @@ use westfolk_core::Settings;
 
 use crate::i18n::{self, Lang, Text, tr};
 use crate::screens;
+use crate::screens::profile::{ProfileAction, ProfileView};
 use crate::screens::{CommentsSheet, FeedFrame, FeedResponse};
 use crate::theme::{self, Theme};
 use crate::widgets;
@@ -31,6 +32,7 @@ pub enum Nav {
 pub enum Screen {
     Feed,
     Settings,
+    Profile,
 }
 
 pub struct Shell {
@@ -60,22 +62,36 @@ impl Default for Shell {
 pub struct Outcome {
     pub settings_changed: bool,
     pub feed: FeedResponse,
+    pub nav_clicked: Option<Nav>,
+    pub profile: Option<ProfileAction>,
+}
+
+/// Всё, что приложение передаёт в кадр: данные мира и состояние оверлеев.
+pub struct View<'a> {
+    pub settings: &'a mut Settings,
+    pub seed_hex: &'a str,
+    pub epoch: i64,
+    pub frame: Option<FeedFrame>,
+    pub sheet: Option<&'a mut CommentsSheet>,
+    pub profile: Option<&'a ProfileView>,
 }
 
 /// Рисует кадр и возвращает то, на что приложению нужно отреагировать.
-pub fn show(
-    ui: &mut Ui,
-    shell: &mut Shell,
-    settings: &mut Settings,
-    seed_hex: &str,
-    epoch: i64,
-    frame: Option<FeedFrame>,
-    sheet: Option<&mut CommentsSheet>,
-) -> Outcome {
+pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
+    let View {
+        settings,
+        seed_hex,
+        epoch,
+        frame,
+        sheet,
+        profile,
+    } = view;
     let theme = theme::DARK;
     let lang = i18n::resolve(settings.lang);
     let mut changed = false;
     let mut feed = FeedResponse::default();
+    let mut nav_clicked = None;
+    let mut profile_action = None;
 
     egui::Panel::top("westfolk_tabs")
         .exact_size(theme::TAB_BAR_HEIGHT)
@@ -84,14 +100,15 @@ pub fn show(
         .show(ui, |ui| match shell.screen {
             Screen::Feed => feed_top(ui, &theme, shell, lang),
             Screen::Settings => settings_top(ui, &theme, shell, lang),
+            Screen::Profile => profile_top(ui, &theme, shell, lang),
         });
 
-    if shell.screen == Screen::Feed {
+    if shell.screen != Screen::Settings {
         egui::Panel::bottom("westfolk_nav")
             .exact_size(theme::NAV_BAR_HEIGHT)
             .show_separator_line(false)
             .frame(egui::Frame::NONE)
-            .show(ui, |ui| bottom_bar(ui, &theme, shell, lang));
+            .show(ui, |ui| nav_clicked = bottom_bar(ui, &theme, shell, lang));
     }
 
     egui::CentralPanel::default().show(ui, |ui| match shell.screen {
@@ -99,11 +116,18 @@ pub fn show(
         Screen::Settings => {
             changed = screens::settings::show(ui, &theme, lang, settings, seed_hex, epoch);
         }
+        Screen::Profile => {
+            if let Some(view) = profile {
+                profile_action = screens::profile::show(ui, &theme, lang, view);
+            }
+        }
     });
 
     Outcome {
         settings_changed: changed,
         feed,
+        nav_clicked,
+        profile: profile_action,
     }
 }
 
@@ -192,6 +216,27 @@ fn feed_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
     }
 }
 
+fn profile_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), theme::TAB_BAR_HEIGHT),
+        Sense::hover(),
+    );
+
+    let back_rect =
+        Rect::from_center_size(pos2(rect.min.x + 22.0, rect.center().y), vec2(28.0, 28.0));
+    if widgets::back_button(ui, back_rect, theme).clicked() {
+        shell.screen = Screen::Feed;
+    }
+
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        tr(lang, Text::Profile),
+        theme::Theme::bold(theme::FONT_TAB),
+        theme.text,
+    );
+}
+
 fn settings_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
     let (rect, _) = ui.allocate_exact_size(
         vec2(ui.available_width(), theme::TAB_BAR_HEIGHT),
@@ -213,7 +258,8 @@ fn settings_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
     );
 }
 
-fn bottom_bar(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
+fn bottom_bar(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) -> Option<Nav> {
+    let mut clicked = None;
     let (rect, _) = ui.allocate_exact_size(
         vec2(ui.available_width(), theme::NAV_BAR_HEIGHT),
         Sense::hover(),
@@ -257,8 +303,10 @@ fn bottom_bar(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
 
         if response.clicked() {
             shell.nav = *item;
+            clicked = Some(*item);
         }
     }
+    clicked
 }
 
 fn nav_text(nav: Nav) -> Text {

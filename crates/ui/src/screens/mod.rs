@@ -1,6 +1,7 @@
 //! Экраны приложения: лента и настройки.
 
 pub mod feed;
+pub mod profile;
 pub mod settings;
 
 /// Кадр ленты: текстура генератора и всё, что рисуется поверх.
@@ -33,6 +34,7 @@ pub enum FeedAction {
     Follow,
     Comment,
     Share,
+    OpenAuthor,
 }
 
 /// Один комментарий для шторки.

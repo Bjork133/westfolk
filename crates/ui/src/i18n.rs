@@ -90,6 +90,13 @@ pub enum Text {
     Send,
     Volume,
     Sound,
+    Followers,
+    FollowingCount,
+    Likes,
+    Subscribe,
+    Subscribed,
+    Saved,
+    NoVideos,
 }
 
 /// Подпись темы генератора.
@@ -245,6 +252,34 @@ pub fn tr(lang: Lang, key: Text) -> &'static str {
         Text::Sound => match lang {
             Lang::Ru => "Звук",
             Lang::En => "Sound",
+        },
+        Text::Followers => match lang {
+            Lang::Ru => "Подписчики",
+            Lang::En => "Followers",
+        },
+        Text::FollowingCount => match lang {
+            Lang::Ru => "Подписки",
+            Lang::En => "Following",
+        },
+        Text::Likes => match lang {
+            Lang::Ru => "Лайки",
+            Lang::En => "Likes",
+        },
+        Text::Subscribe => match lang {
+            Lang::Ru => "Подписаться",
+            Lang::En => "Follow",
+        },
+        Text::Subscribed => match lang {
+            Lang::Ru => "Вы подписаны",
+            Lang::En => "Following",
+        },
+        Text::Saved => match lang {
+            Lang::Ru => "Сохранённые",
+            Lang::En => "Saved",
+        },
+        Text::NoVideos => match lang {
+            Lang::Ru => "Здесь пока пусто",
+            Lang::En => "Nothing here yet",
         },
     }
 }
