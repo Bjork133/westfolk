@@ -3,10 +3,10 @@
 use eframe::egui;
 use eframe::wgpu;
 use westfolk_core::{Settings, VideoParams, WorldSeed};
-use westfolk_db::{Db, World, default_db_path};
+use westfolk_db::{Db, InteractionState, World, default_db_path};
 use westfolk_gfx::FrameOptions;
 use westfolk_sim::feed::{FeedEntry, materialize};
-use westfolk_ui::screens::FeedFrame;
+use westfolk_ui::screens::{CommentView, CommentsOutcome, CommentsSheet, FeedAction, FeedFrame};
 use westfolk_ui::shell::{self, Shell};
 use westfolk_ui::theme;
 
@@ -103,7 +103,7 @@ impl Feed {
     }
 
     /// Колесо и перетаскивание двигают ленту, когда накопился заметный сдвиг.
-    fn feed_gesture(&mut self, ui: &egui::Ui, now: f64) {
+    fn gesture(&mut self, ui: &egui::Ui, now: f64) {
         let scroll = ui.input(|input| input.smooth_scroll_delta.y);
         let dragged = if ui.input(|input| input.pointer.primary_down()) {
             ui.input(|input| input.pointer.delta().y)
@@ -136,10 +136,14 @@ struct Westfolk {
     shell: Shell,
     settings: Settings,
     db: Db,
+    user_id: i64,
     seed_hex: String,
     epoch: i64,
     feed: Feed,
     video: Option<VideoView>,
+    interactions: Option<(i64, InteractionState)>,
+    sheet: Option<CommentsSheet>,
+    last_viewed: Option<i64>,
 }
 
 impl Westfolk {
@@ -180,14 +184,20 @@ impl Westfolk {
             Vec::new()
         });
 
+        let user_id = db.ensure_user("я", world.epoch).unwrap_or(0);
+
         Self {
             shell: Shell::new(),
             settings,
             db,
+            user_id,
             seed_hex: world.seed_hex(),
             epoch: world.epoch,
             feed: Feed::new(entries),
             video: None,
+            interactions: None,
+            sheet: None,
+            last_viewed: None,
         }
     }
 
@@ -197,28 +207,126 @@ impl Westfolk {
                 self.feed.entries = entries;
                 self.feed.index = 0;
                 self.feed.started = 0.0;
+                self.interactions = None;
             }
             Err(err) => eprintln!("westfolk: лента не пересобирается: {err}"),
         }
+    }
+
+    fn interactions_for(&mut self, entry: &FeedEntry) -> InteractionState {
+        if let Some((video_id, state)) = self.interactions {
+            if video_id == entry.video_id {
+                return state;
+            }
+        }
+        let state = self
+            .db
+            .interaction_state(entry.video_id, self.user_id, entry.author_id)
+            .unwrap_or_default();
+        self.interactions = Some((entry.video_id, state));
+        state
+    }
+
+    fn apply_action(&mut self, action: FeedAction, entry: &FeedEntry) {
+        let state = self.interactions_for(entry);
+        let result = match action {
+            FeedAction::Like => self.db.set_like(entry.video_id, self.user_id, !state.liked),
+            FeedAction::Save => self.db.set_saved(entry.video_id, !state.saved),
+            FeedAction::Follow => {
+                self.db
+                    .set_follow(self.user_id, entry.author_id, !state.following)
+            }
+            FeedAction::Comment => {
+                self.open_comments(entry.video_id);
+                Ok(())
+            }
+            FeedAction::Share => Ok(()),
+        };
+        if let Err(err) = result {
+            eprintln!("westfolk: действие не сохранилось: {err}");
+        }
+        self.interactions = None;
+    }
+
+    fn open_comments(&mut self, video_id: i64) {
+        let rows = self
+            .db
+            .comments(video_id, 100)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| CommentView {
+                author: row.author_name,
+                body: row.body,
+                is_user: row.is_user,
+            })
+            .collect::<Vec<_>>();
+        self.sheet = Some(CommentsSheet {
+            count: rows.len() as i64,
+            rows,
+            draft: String::new(),
+        });
+    }
+
+    fn send_comment(&mut self, video_id: i64) {
+        let Some(sheet) = self.sheet.as_mut() else {
+            return;
+        };
+        let body = sheet.draft.trim().to_owned();
+        if body.is_empty() {
+            return;
+        }
+        if let Err(err) = self.db.add_comment(video_id, self.user_id, &body) {
+            eprintln!("westfolk: комментарий не сохранился: {err}");
+            return;
+        }
+        sheet.draft.clear();
+        let rows = self
+            .db
+            .comments(video_id, 100)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| CommentView {
+                author: row.author_name,
+                body: row.body,
+                is_user: row.is_user,
+            })
+            .collect::<Vec<_>>();
+        sheet.count = rows.len() as i64;
+        sheet.rows = rows;
+        self.interactions = None;
     }
 }
 
 impl eframe::App for Westfolk {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let now = ui.input(|input| input.time);
-        self.feed.feed_gesture(ui, now);
+        if self.sheet.is_none() {
+            self.feed.gesture(ui, now);
+        }
         if self.feed.started == 0.0 {
             self.feed.started = now;
         }
 
+        let entry = self.feed.current().cloned();
+        let state = entry
+            .as_ref()
+            .map(|entry| self.interactions_for(entry))
+            .unwrap_or_default();
         let mut feed_frame = None;
 
-        if let Some(render_state) = frame.wgpu_render_state() {
+        if let (Some(render_state), Some(entry)) = (frame.wgpu_render_state(), entry.as_ref()) {
+            if self.last_viewed != Some(entry.video_id) {
+                if let Err(err) = self.db.record_view(entry.video_id, 0) {
+                    eprintln!("westfolk: просмотр не записался: {err}");
+                }
+                self.last_viewed = Some(entry.video_id);
+            }
+
             if self.video.is_none() {
                 self.video = Some(VideoView::new(render_state));
             }
 
-            if let (Some(video), Some(entry)) = (self.video.as_ref(), self.feed.current()) {
+            if let Some(video) = self.video.as_ref() {
                 let duration = (entry.params.duration_ms as f32 / 1000.0).max(0.1);
                 let elapsed = (now - self.feed.started).max(0.0) as f32;
                 let time = elapsed % duration;
@@ -238,8 +346,11 @@ impl eframe::App for Westfolk {
                     duration_ms: entry.params.duration_ms,
                     author: entry.author_name.clone(),
                     caption: entry.caption.clone(),
-                    likes: 0,
-                    comments: 0,
+                    likes: state.likes,
+                    comments: state.comments,
+                    liked: state.liked,
+                    saved: state.saved,
+                    following: state.following,
                     progress: time / duration,
                     avatar: avatar_color(&entry.author_key),
                 });
@@ -247,16 +358,33 @@ impl eframe::App for Westfolk {
             ui.ctx().request_repaint();
         }
 
-        let changed = shell::show(
+        let outcome = shell::show(
             ui,
             &mut self.shell,
             &mut self.settings,
             &self.seed_hex,
             self.epoch,
             feed_frame,
+            self.sheet.as_mut(),
         );
 
-        if changed {
+        if let Some(action) = outcome.feed.action {
+            if let Some(entry) = entry.as_ref() {
+                self.apply_action(action, entry);
+            }
+        }
+
+        match outcome.feed.comments {
+            CommentsOutcome::Close => self.sheet = None,
+            CommentsOutcome::Send => {
+                if let Some(entry) = entry.as_ref() {
+                    self.send_comment(entry.video_id);
+                }
+            }
+            CommentsOutcome::None => {}
+        }
+
+        if outcome.settings_changed {
             match self.db.save_settings(&self.settings) {
                 Ok(saved) => {
                     self.settings = saved;
@@ -270,10 +398,9 @@ impl eframe::App for Westfolk {
 
 /// Цвет аватарки из ключа автора: пока авторы не рисуют настоящие.
 fn avatar_color(author_key: &str) -> [u8; 3] {
-    let bytes = author_key.as_bytes();
     let mut hash = 2_166_136_261u32;
-    for byte in bytes {
-        hash ^= u32::from(*byte);
+    for byte in author_key.bytes() {
+        hash ^= u32::from(byte);
         hash = hash.wrapping_mul(16_777_619);
     }
     [

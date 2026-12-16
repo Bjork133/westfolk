@@ -20,6 +20,7 @@ const PHRASE_CONTEXT: &str = "westfolk.world.phrase.v1";
 const AUTHOR_CONTEXT: &str = "westfolk.world.author.v1";
 const VIDEO_CONTEXT: &str = "westfolk.world.video.v1";
 const SOUND_CONTEXT: &str = "westfolk.world.sound.v1";
+const CHILD_CONTEXT: &str = "westfolk.world.child.v1";
 
 /// Зерно мира: его можно показать строкой, сохранить и перенести на другую машину.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -97,6 +98,16 @@ pub fn video_key(author: &Key, period: u64, slot: u32) -> Key {
     )
 }
 
+/// Дочерний ключ: производная сущность внутри видео или автора (комментарий,
+/// слой, вариант кадра). Домен отдельный, чтобы потомки не сталкивались с
+/// ключами верхнего уровня.
+pub fn child_key(key: &Key, tag: &[u8]) -> Key {
+    let mut hasher = Hasher::new_derive_key(CHILD_CONTEXT);
+    hasher.update(key.as_bytes());
+    hasher.update(tag);
+    Key::from_bytes(*hasher.finalize().as_bytes())
+}
+
 /// Ключ звука: отдельная доменная метка, чтобы звук не совпадал с видео.
 pub fn sound_key(author: &Key, period: u64, slot: u32) -> Key {
     derive(
@@ -145,6 +156,14 @@ mod tests {
         assert_ne!(video, video_key(&author, 3, 2));
         assert_ne!(video, video_key(&author_key(&seed, 8), 3, 1));
         assert_ne!(video, sound_key(&author, 3, 1));
+    }
+
+    #[test]
+    fn child_keys_are_stable_and_distinct() {
+        let key = video_key(&author_key(&WorldSeed::from_phrase("потомки"), 0), 0, 0);
+        assert_eq!(child_key(&key, b"comment:1"), child_key(&key, b"comment:1"));
+        assert_ne!(child_key(&key, b"comment:1"), child_key(&key, b"comment:2"));
+        assert_ne!(child_key(&key, b"comment:1"), key);
     }
 
     #[test]

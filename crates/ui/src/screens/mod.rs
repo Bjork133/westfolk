@@ -13,8 +13,53 @@ pub struct FeedFrame {
     pub caption: String,
     pub likes: i64,
     pub comments: i64,
+    pub liked: bool,
+    pub saved: bool,
+    pub following: bool,
     /// Прогресс внутри видео, 0..1.
     pub progress: f32,
     /// Цвет аватарки, пока авторы не генерируют настоящие.
     pub avatar: [u8; 3],
+}
+
+/// Что пользователь сделал на рейле.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FeedAction {
+    Like,
+    Save,
+    Follow,
+    Comment,
+    Share,
+}
+
+/// Один комментарий для шторки.
+#[derive(Clone, Debug)]
+pub struct CommentView {
+    pub author: String,
+    pub body: String,
+    pub is_user: bool,
+}
+
+/// Состояние шторки комментариев.
+#[derive(Clone, Debug, Default)]
+pub struct CommentsSheet {
+    pub count: i64,
+    pub rows: Vec<CommentView>,
+    pub draft: String,
+}
+
+/// Что шторка просит у приложения.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum CommentsOutcome {
+    #[default]
+    None,
+    Close,
+    Send,
+}
+
+/// Итог кадра ленты: действие на рейле и просьба шторки.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FeedResponse {
+    pub action: Option<FeedAction>,
+    pub comments: CommentsOutcome,
 }

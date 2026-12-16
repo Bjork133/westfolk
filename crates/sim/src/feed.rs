@@ -5,7 +5,10 @@
 //! учитывает квадрат вкуса из настроек.
 
 use westfolk_core::text;
-use westfolk_core::{ContentType, Settings, Theme, VideoParams, WorldSeed, author_key, video_key};
+use westfolk_core::{
+    ContentType, Key, Rng, Settings, Theme, VideoParams, WorldSeed, author_key, child_key,
+    video_key,
+};
 use westfolk_db::{Db, DbError, NewVideo};
 
 /// Сколько авторов создаётся при первом запуске.
@@ -17,6 +20,7 @@ pub const BOOTSTRAP_VIDEOS: u32 = 5;
 #[derive(Clone, Debug)]
 pub struct FeedEntry {
     pub video_id: i64,
+    pub author_id: i64,
     pub author_name: String,
     pub author_key: String,
     pub params: VideoParams,
@@ -41,20 +45,24 @@ fn now_unix() -> i64 {
 /// Создаёт авторов и их видео, если их ещё нет. Повторный вызов ничего не дублирует.
 pub fn materialize(db: &Db, seed: &WorldSeed, settings: &Settings) -> Result<(), DbError> {
     let now = now_unix();
+    let mut authors: Vec<(Key, i64)> = Vec::with_capacity(BOOTSTRAP_AUTHORS as usize);
     for ticket in 0..BOOTSTRAP_AUTHORS {
         let author = author_key(seed, ticket);
         let name = text::author_name(&author, settings.alphabets);
         let author_id = db.ensure_author(&author.to_hex(), &name, "feed", now)?;
+        authors.push((author, author_id));
+    }
 
+    for (ticket, (author, author_id)) in authors.iter().enumerate() {
         for slot in 0..BOOTSTRAP_VIDEOS {
-            let key = video_key(&author, 0, slot);
+            let key = video_key(author, 0, slot);
             let params = VideoParams::from_key(&key);
             let caption = text::caption(&key, settings.alphabets);
             let params_json = serde_json::to_string(&params)?;
             let created_at = now - (ticket as i64 * 137 + slot as i64 * 41);
 
-            db.ensure_video(&NewVideo {
-                author_id,
+            let video_id = db.ensure_video(&NewVideo {
+                author_id: *author_id,
                 video_key: &key.to_hex(),
                 period_index: 0,
                 slot,
@@ -66,7 +74,43 @@ pub fn materialize(db: &Db, seed: &WorldSeed, settings: &Settings) -> Result<(),
                 source: "feed",
                 created_at,
             })?;
+            seed_engagement(db, &key, video_id, &authors, settings)?;
         }
+    }
+    Ok(())
+}
+
+/// Начальные лайки и комменты авторов. Идемпотентно: если у видео уже есть
+/// комменты, повторно не заполняем. Фаза симуляции заменит это живыми
+/// событиями, но стартовое состояние нужно уже сейчас, иначе счётчики пусты.
+fn seed_engagement(
+    db: &Db,
+    video_key: &Key,
+    video_id: i64,
+    authors: &[(Key, i64)],
+    settings: &Settings,
+) -> Result<(), DbError> {
+    if !authors.is_empty() {
+        let mut rng = Rng::from_key(video_key);
+        let likes = 2 + (rng.next_u64() % 9) as usize;
+        for _ in 0..likes {
+            let (_, author_id) = authors[(rng.next_u64() as usize) % authors.len()];
+            db.set_like(video_id, author_id, true)?;
+        }
+    }
+
+    let already_commented = !db.comments(video_id, 1)?.is_empty();
+    if already_commented || authors.is_empty() {
+        return Ok(());
+    }
+
+    let mut rng = Rng::from_key(video_key);
+    let comments = (rng.next_u64() % 4) as u32;
+    for index in 0..comments {
+        let (_, author_id) = authors[(rng.next_u64() as usize) % authors.len()];
+        let tag = format!("comment:{index}");
+        let body = text::caption(&child_key(video_key, tag.as_bytes()), settings.alphabets);
+        db.add_comment(video_id, author_id, &body)?;
     }
     Ok(())
 }
@@ -105,6 +149,7 @@ pub fn feed(db: &Db, settings: &Settings, limit: u32) -> Result<Vec<FeedEntry>, 
                 score,
                 FeedEntry {
                     video_id: video.id,
+                    author_id: video.author_id,
                     author_name: author.name,
                     author_key: author.author_key.unwrap_or_default(),
                     params,
@@ -158,6 +203,34 @@ mod tests {
             assert!(!entry.caption.is_empty(), "подпись не должна быть пустой");
             assert!((15_000..=180_000).contains(&entry.params.duration_ms));
         }
+    }
+
+    #[test]
+    fn engagement_is_seeded_once() {
+        let db = test_db();
+        let seed = WorldSeed::from_phrase("реакции");
+        let settings = Settings::default();
+        materialize(&db, &seed, &settings).expect("мир создаётся");
+
+        let (video, _) = db.feed_videos(1).expect("видео").remove(0);
+        let likes = db
+            .interaction_state(video.id, 0, 0)
+            .expect("состояние")
+            .likes;
+        let comments = db.comments(video.id, 100).expect("комменты").len();
+        assert!(likes >= 2, "ожидались стартовые лайки, получено {likes}");
+
+        materialize(&db, &seed, &settings).expect("повторная материализация");
+        assert_eq!(
+            db.interaction_state(video.id, 0, 0).unwrap().likes,
+            likes,
+            "лайки продублировались"
+        );
+        assert_eq!(
+            db.comments(video.id, 100).unwrap().len(),
+            comments,
+            "комменты продублировались"
+        );
     }
 
     #[test]

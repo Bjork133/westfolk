@@ -314,6 +314,163 @@ impl Db {
     }
 }
 
+/// Всё, что интерфейсу нужно знать о текущем видео и пользователе.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InteractionState {
+    pub liked: bool,
+    pub likes: i64,
+    pub saved: bool,
+    pub following: bool,
+    pub comments: i64,
+}
+
+/// Комментарий вместе с именем автора.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommentRow {
+    pub author_name: String,
+    pub body: String,
+    pub created_at: i64,
+    pub is_user: bool,
+}
+
+impl Db {
+    /// Пользователь — единственный автор без ключа. Создаётся один раз.
+    pub fn ensure_user(&self, name: &str, created_at: i64) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO authors(name, is_user, origin, created_at)
+             SELECT ?1, 1, 'user', ?2
+             WHERE NOT EXISTS (SELECT 1 FROM authors WHERE is_user = 1)",
+            rusqlite::params![name, created_at],
+        )?;
+        self.conn
+            .query_row(
+                "SELECT id FROM authors WHERE is_user = 1 LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(DbError::from)
+    }
+
+    pub fn set_like(&self, video_id: i64, actor_id: i64, liked: bool) -> Result<()> {
+        if liked {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO likes(video_id, actor_id, created_at) VALUES (?1, ?2, ?3)",
+                rusqlite::params![video_id, actor_id, now_unix()],
+            )?;
+        } else {
+            self.conn.execute(
+                "DELETE FROM likes WHERE video_id = ?1 AND actor_id = ?2",
+                rusqlite::params![video_id, actor_id],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn set_saved(&self, video_id: i64, saved: bool) -> Result<()> {
+        if saved {
+            self.conn.execute(
+                "INSERT INTO saved(video_id, at) VALUES (?1, ?2)
+                 ON CONFLICT(video_id) DO NOTHING",
+                rusqlite::params![video_id, now_unix()],
+            )?;
+        } else {
+            self.conn
+                .execute("DELETE FROM saved WHERE video_id = ?1", [video_id])?;
+        }
+        Ok(())
+    }
+
+    pub fn set_follow(&self, follower_id: i64, followee_id: i64, following: bool) -> Result<()> {
+        if following {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO follows(follower_id, followee_id, created_at)
+                 VALUES (?1, ?2, ?3)",
+                rusqlite::params![follower_id, followee_id, now_unix()],
+            )?;
+        } else {
+            self.conn.execute(
+                "DELETE FROM follows WHERE follower_id = ?1 AND followee_id = ?2",
+                rusqlite::params![follower_id, followee_id],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn record_view(&self, video_id: i64, watched_ms: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO views(video_id, watched_ms, at) VALUES (?1, ?2, ?3)",
+            rusqlite::params![video_id, watched_ms, now_unix()],
+        )?;
+        Ok(())
+    }
+
+    pub fn add_comment(&self, video_id: i64, author_id: i64, body: &str) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO comments(video_id, author_id, body, created_at) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![video_id, author_id, body, now_unix()],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn comments(&self, video_id: i64, limit: u32) -> Result<Vec<CommentRow>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT a.name, c.body, c.created_at, a.is_user
+             FROM comments c JOIN authors a ON a.id = c.author_id
+             WHERE c.video_id = ?1
+             ORDER BY c.created_at DESC, c.id DESC
+             LIMIT ?2",
+        )?;
+        let rows = statement.query_map(rusqlite::params![video_id, limit], |row| {
+            Ok(CommentRow {
+                author_name: row.get(0)?,
+                body: row.get(1)?,
+                created_at: row.get(2)?,
+                is_user: row.get::<_, i64>(3)? == 1,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(DbError::from)
+    }
+
+    /// Лайки, избранное, подписка и число комментов одним запросом на каждую
+    /// сущность — вызывается при смене видео, не каждый кадр.
+    pub fn interaction_state(
+        &self,
+        video_id: i64,
+        user_id: i64,
+        author_id: i64,
+    ) -> Result<InteractionState> {
+        let (likes, liked): (i64, i64) = self.conn.query_row(
+            "SELECT count(*), coalesce(sum(actor_id = ?2), 0) FROM likes WHERE video_id = ?1",
+            rusqlite::params![video_id, user_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let saved: i64 = self.conn.query_row(
+            "SELECT count(*) FROM saved WHERE video_id = ?1",
+            [video_id],
+            |row| row.get(0),
+        )?;
+        let following: i64 = self.conn.query_row(
+            "SELECT count(*) FROM follows WHERE follower_id = ?1 AND followee_id = ?2",
+            rusqlite::params![user_id, author_id],
+            |row| row.get(0),
+        )?;
+        let comments: i64 = self.conn.query_row(
+            "SELECT count(*) FROM comments WHERE video_id = ?1",
+            [video_id],
+            |row| row.get(0),
+        )?;
+
+        Ok(InteractionState {
+            liked: liked > 0,
+            likes,
+            saved: saved > 0,
+            following: following > 0,
+            comments,
+        })
+    }
+}
+
 fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -473,5 +630,116 @@ mod tests {
             [],
         );
         assert!(attempt.is_err(), "видео без автора не должно сохраняться");
+    }
+}
+
+#[cfg(test)]
+mod interaction_tests {
+    use super::*;
+
+    fn seeded(db: &Db) -> (i64, i64, i64) {
+        let author = db
+            .ensure_author("author-key", "ник", "feed", 0)
+            .expect("автор");
+        let video = db
+            .ensure_video(&NewVideo {
+                author_id: author,
+                video_key: "video-key",
+                period_index: 0,
+                slot: 0,
+                content_type: "video",
+                theme: "noise",
+                duration_ms: 15_000,
+                params_json: "{}",
+                caption: "подпись",
+                source: "feed",
+                created_at: 0,
+            })
+            .expect("видео");
+        let user = db.ensure_user("я", 0).expect("пользователь");
+        (video, author, user)
+    }
+
+    #[test]
+    fn like_toggles_and_counts() {
+        let db = Db::open_in_memory().expect("база");
+        let (video, author, user) = seeded(&db);
+
+        db.set_like(video, user, true).expect("лайк");
+        let state = db
+            .interaction_state(video, user, author)
+            .expect("состояние");
+        assert!(state.liked);
+        assert_eq!(state.likes, 1);
+
+        // Повторный лайк не должен удваивать счётчик.
+        db.set_like(video, user, true).expect("повторный лайк");
+        assert_eq!(db.interaction_state(video, user, author).unwrap().likes, 1);
+
+        db.set_like(video, user, false).expect("снятие");
+        let state = db
+            .interaction_state(video, user, author)
+            .expect("состояние");
+        assert!(!state.liked);
+        assert_eq!(state.likes, 0);
+    }
+
+    #[test]
+    fn save_and_follow_toggle() {
+        let db = Db::open_in_memory().expect("база");
+        let (video, author, user) = seeded(&db);
+
+        db.set_saved(video, true).expect("избранное");
+        db.set_follow(user, author, true).expect("подписка");
+        let state = db
+            .interaction_state(video, user, author)
+            .expect("состояние");
+        assert!(state.saved);
+        assert!(state.following);
+
+        db.set_saved(video, false).expect("снятие избранного");
+        db.set_follow(user, author, false).expect("отписка");
+        let state = db
+            .interaction_state(video, user, author)
+            .expect("состояние");
+        assert!(!state.saved);
+        assert!(!state.following);
+    }
+
+    #[test]
+    fn comments_are_counted_and_marked_as_user() {
+        let db = Db::open_in_memory().expect("база");
+        let (video, author, user) = seeded(&db);
+
+        db.add_comment(video, user, "привет").expect("коммент");
+        db.add_comment(video, author, "и тебе")
+            .expect("коммент автора");
+
+        let state = db
+            .interaction_state(video, user, author)
+            .expect("состояние");
+        assert_eq!(state.comments, 2);
+
+        let rows = db.comments(video, 10).expect("комменты");
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().any(|row| row.is_user && row.body == "привет"));
+        assert!(rows.iter().any(|row| !row.is_user && row.body == "и тебе"));
+    }
+
+    #[test]
+    fn user_is_created_once() {
+        let db = Db::open_in_memory().expect("база");
+        let first = db.ensure_user("я", 0).expect("пользователь");
+        let second = db.ensure_user("я", 0).expect("пользователь");
+        assert_eq!(first, second);
+        let count: i64 = db
+            .conn
+            .query_row(
+                "SELECT count(*) FROM authors WHERE is_user = 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("счётчик");
+        assert_eq!(count, 1);
     }
 }

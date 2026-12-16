@@ -8,7 +8,7 @@ use westfolk_core::Settings;
 
 use crate::i18n::{self, Lang, Text, tr};
 use crate::screens;
-use crate::screens::FeedFrame;
+use crate::screens::{CommentsSheet, FeedFrame, FeedResponse};
 use crate::theme::{self, Theme};
 use crate::widgets;
 
@@ -55,7 +55,14 @@ impl Default for Shell {
     }
 }
 
-/// Рисует кадр и возвращает `true`, если настройки изменились и их надо сохранить.
+/// Итог кадра: изменились ли настройки и что пользователь сделал в ленте.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Outcome {
+    pub settings_changed: bool,
+    pub feed: FeedResponse,
+}
+
+/// Рисует кадр и возвращает то, на что приложению нужно отреагировать.
 pub fn show(
     ui: &mut Ui,
     shell: &mut Shell,
@@ -63,10 +70,12 @@ pub fn show(
     seed_hex: &str,
     epoch: i64,
     frame: Option<FeedFrame>,
-) -> bool {
+    sheet: Option<&mut CommentsSheet>,
+) -> Outcome {
     let theme = theme::DARK;
     let lang = i18n::resolve(settings.lang);
     let mut changed = false;
+    let mut feed = FeedResponse::default();
 
     egui::Panel::top("westfolk_tabs")
         .exact_size(theme::TAB_BAR_HEIGHT)
@@ -86,13 +95,16 @@ pub fn show(
     }
 
     egui::CentralPanel::default().show(ui, |ui| match shell.screen {
-        Screen::Feed => screens::feed::show(ui, &theme, lang, frame),
+        Screen::Feed => feed = screens::feed::show(ui, &theme, lang, frame, sheet),
         Screen::Settings => {
             changed = screens::settings::show(ui, &theme, lang, settings, seed_hex, epoch);
         }
     });
 
-    changed
+    Outcome {
+        settings_changed: changed,
+        feed,
+    }
 }
 
 fn feed_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {

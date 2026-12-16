@@ -1,19 +1,30 @@
-//! Лента: вертикальный кадр генератора, правый рейл, подпись и прогресс.
+//! Лента: вертикальный кадр генератора, правый рейл, подпись, прогресс и
+//! шторка комментариев.
 //!
-//! Свайп и смена элемента живут в приложении: экран только рисует то, что ему
-//! передали.
+//! Свайп и смена элемента живут в приложении: экран рисует то, что ему
+//! передали, и возвращает действия пользователя.
 
-use egui::{Align2, Color32, CornerRadius, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, Rect, RichText, Sense, Shape, Stroke, TextEdit, Ui, UiBuilder,
+    pos2, vec2,
+};
 
 use crate::i18n::{Lang, Text, theme_text, tr};
-use crate::screens::FeedFrame;
+use crate::screens::{CommentsOutcome, CommentsSheet, FeedAction, FeedFrame, FeedResponse};
 use crate::theme::{self, Theme};
 
-pub fn show(ui: &mut Ui, theme: &Theme, lang: Lang, frame: Option<FeedFrame>) {
+pub fn show(
+    ui: &mut Ui,
+    theme: &Theme,
+    lang: Lang,
+    frame: Option<FeedFrame>,
+    sheet: Option<&mut CommentsSheet>,
+) -> FeedResponse {
+    let mut response = FeedResponse::default();
     let available = ui.available_rect_before_wrap();
     let Some(frame) = frame else {
         placeholder(ui, theme, lang);
-        return;
+        return response;
     };
 
     // Вертикаль 9:16, вписанная в доступное место.
@@ -38,15 +49,22 @@ pub fn show(ui: &mut Ui, theme: &Theme, lang: Lang, frame: Option<FeedFrame>) {
         Color32::WHITE,
     );
 
-    rail(ui, theme, &frame, rect);
+    response.action = rail(ui, theme, &frame, rect);
     caption(ui, theme, lang, &frame, rect);
     progress(ui, &frame, rect);
+
+    if let Some(sheet) = sheet {
+        response.comments = comments_sheet(ui, theme, lang, &frame, rect, sheet);
+    }
+
+    response
 }
 
-fn rail(ui: &mut Ui, theme: &Theme, frame: &FeedFrame, rect: Rect) {
+fn rail(ui: &mut Ui, theme: &Theme, frame: &FeedFrame, rect: Rect) -> Option<FeedAction> {
     let x = rect.max.x - 26.0;
     let step = 58.0;
     let bottom = rect.max.y - 118.0;
+    let mut action = None;
 
     let items = [
         (
@@ -54,25 +72,45 @@ fn rail(ui: &mut Ui, theme: &Theme, frame: &FeedFrame, rect: Rect) {
             Icon::Heart,
             frame.likes,
             "westfolk_rail_like",
+            FeedAction::Like,
+            frame.liked,
         ),
         (
             bottom - step * 3.0,
             Icon::Comment,
             frame.comments,
             "westfolk_rail_comment",
+            FeedAction::Comment,
+            false,
         ),
-        (bottom - step * 2.0, Icon::Bookmark, 0, "westfolk_rail_save"),
-        (bottom - step, Icon::Share, 0, "westfolk_rail_share"),
+        (
+            bottom - step * 2.0,
+            Icon::Bookmark,
+            0,
+            "westfolk_rail_save",
+            FeedAction::Save,
+            frame.saved,
+        ),
+        (
+            bottom - step,
+            Icon::Share,
+            0,
+            "westfolk_rail_share",
+            FeedAction::Share,
+            false,
+        ),
     ];
 
-    for (y, icon, count, id) in items {
+    for (y, icon, count, id, item_action, active) in items {
         let center = pos2(x, y);
-        let response = ui.interact(
+        let hit = ui.interact(
             Rect::from_center_size(center, vec2(44.0, 44.0)),
             egui::Id::unique(id),
             Sense::click(),
         );
-        let color = if response.hovered() {
+        let color = if active {
+            theme.red
+        } else if hit.hovered() {
             theme.text
         } else {
             Color32::WHITE
@@ -87,30 +125,44 @@ fn rail(ui: &mut Ui, theme: &Theme, frame: &FeedFrame, rect: Rect) {
                 color,
             );
         }
+        if hit.clicked() {
+            action = Some(item_action);
+        }
     }
 
-    // Аватарка автора с плюсом подписки.
+    // Аватарка автора: плюс подписки, пока подписки нет.
     let avatar_center = pos2(x, bottom - step * 5.0 - 12.0);
     let avatar = Color32::from_rgb(frame.avatar[0], frame.avatar[1], frame.avatar[2]);
+    let avatar_hit = ui.interact(
+        Rect::from_center_size(avatar_center, vec2(48.0, 60.0)),
+        egui::Id::unique("westfolk_rail_author"),
+        Sense::click(),
+    );
     ui.painter().circle_filled(avatar_center, 22.0, avatar);
     ui.painter().circle_stroke(
         avatar_center,
         22.0,
         Stroke::new(1.5, Color32::from_white_alpha(160)),
     );
-    let badge = pos2(avatar_center.x, avatar_center.y + 20.0);
-    ui.painter().circle_filled(badge, 9.0, theme.red);
-    let plus = Stroke::new(1.8, Color32::WHITE);
-    ui.painter().line_segment(
-        [pos2(badge.x - 4.0, badge.y), pos2(badge.x + 4.0, badge.y)],
-        plus,
-    );
-    ui.painter().line_segment(
-        [pos2(badge.x, badge.y - 4.0), pos2(badge.x, badge.y + 4.0)],
-        plus,
-    );
 
-    // Диск звука: пока просто круг, звук подключается отдельной фазой.
+    if !frame.following {
+        let badge = pos2(avatar_center.x, avatar_center.y + 20.0);
+        ui.painter().circle_filled(badge, 9.0, theme.red);
+        let plus = Stroke::new(1.8, Color32::WHITE);
+        ui.painter().line_segment(
+            [pos2(badge.x - 4.0, badge.y), pos2(badge.x + 4.0, badge.y)],
+            plus,
+        );
+        ui.painter().line_segment(
+            [pos2(badge.x, badge.y - 4.0), pos2(badge.x, badge.y + 4.0)],
+            plus,
+        );
+    }
+    if avatar_hit.clicked() {
+        action = Some(FeedAction::Follow);
+    }
+
+    // Диск звука: звук подключается отдельной фазой.
     let disc_center = pos2(x, bottom);
     ui.painter()
         .circle_filled(disc_center, 21.0, theme.surface_raised);
@@ -121,6 +173,8 @@ fn rail(ui: &mut Ui, theme: &Theme, frame: &FeedFrame, rect: Rect) {
     );
     ui.painter()
         .circle_filled(disc_center, 6.0, Color32::from_white_alpha(200));
+
+    action
 }
 
 fn caption(ui: &mut Ui, theme: &Theme, lang: Lang, frame: &FeedFrame, rect: Rect) {
@@ -168,6 +222,120 @@ fn progress(ui: &mut Ui, frame: &FeedFrame, rect: Rect) {
     );
     ui.painter()
         .rect_filled(filled, CornerRadius::ZERO, Color32::from_white_alpha(220));
+}
+
+fn comments_sheet(
+    ui: &mut Ui,
+    theme: &Theme,
+    lang: Lang,
+    frame: &FeedFrame,
+    rect: Rect,
+    sheet: &mut CommentsSheet,
+) -> CommentsOutcome {
+    let top = rect.min.y + rect.height() * 0.38;
+    let sheet_rect = Rect::from_min_max(pos2(rect.min.x, top), rect.max);
+    ui.painter().rect_filled(
+        sheet_rect,
+        CornerRadius {
+            nw: 14,
+            ne: 14,
+            sw: 0,
+            se: 0,
+        },
+        theme.surface,
+    );
+
+    let mut outcome = CommentsOutcome::None;
+    let inner = sheet_rect.shrink2(vec2(14.0, 10.0));
+    let mut sheet_ui = ui.new_child(
+        UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+
+    sheet_ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!(
+                "{} ({})",
+                tr(lang, Text::Comments),
+                sheet.count.max(frame.comments)
+            ))
+            .size(theme::FONT_BODY)
+            .color(theme.text),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let close = ui.add(
+                egui::Label::new(
+                    RichText::new("×")
+                        .size(theme::FONT_TITLE)
+                        .color(theme.text_dim),
+                )
+                .sense(Sense::click()),
+            );
+            if close.clicked() {
+                outcome = CommentsOutcome::Close;
+            }
+        });
+    });
+
+    sheet_ui.add_space(6.0);
+
+    let input_height = 34.0;
+    let list_height = (sheet_ui.available_height() - input_height - 10.0).max(60.0);
+    egui::ScrollArea::vertical()
+        .max_height(list_height)
+        .show(&mut sheet_ui, |ui| {
+            if sheet.rows.is_empty() {
+                ui.label(
+                    RichText::new(tr(lang, Text::NoComments))
+                        .size(theme::FONT_SMALL)
+                        .color(theme.text_dim),
+                );
+            }
+            for row in &sheet.rows {
+                let name_color = if row.is_user {
+                    theme.cyan
+                } else {
+                    theme.text_dim
+                };
+                ui.label(
+                    RichText::new(format!("@{}", row.author))
+                        .size(theme::FONT_SMALL)
+                        .color(name_color),
+                );
+                ui.label(
+                    RichText::new(&row.body)
+                        .size(theme::FONT_BODY)
+                        .color(theme.text),
+                );
+                ui.add_space(6.0);
+            }
+        });
+
+    sheet_ui.add_space(4.0);
+    sheet_ui.horizontal(|ui| {
+        let edit = ui.add(
+            TextEdit::singleline(&mut sheet.draft)
+                .hint_text(tr(lang, Text::CommentHint))
+                .desired_width(ui.available_width() - 96.0),
+        );
+        let send = ui.add(
+            egui::Button::new(
+                RichText::new(tr(lang, Text::Send))
+                    .size(theme::FONT_SMALL)
+                    .color(theme.bg),
+            )
+            .fill(theme.text)
+            .corner_radius(theme::RADIUS_PILL),
+        );
+        let submitted = send.clicked()
+            || (edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)));
+        if submitted && !sheet.draft.trim().is_empty() {
+            outcome = CommentsOutcome::Send;
+        }
+    });
+
+    outcome
 }
 
 fn short_count(value: i64) -> String {

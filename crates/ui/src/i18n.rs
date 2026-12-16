@@ -84,6 +84,10 @@ pub enum Text {
     Fractals,
     Noise,
     Morph,
+    Comments,
+    NoComments,
+    CommentHint,
+    Send,
 }
 
 /// Подпись темы генератора.
@@ -215,6 +219,22 @@ pub fn tr(lang: Lang, key: Text) -> &'static str {
         Text::Morph => match lang {
             Lang::Ru => "Полиморфизм",
             Lang::En => "Morph",
+        },
+        Text::Comments => match lang {
+            Lang::Ru => "Комментарии",
+            Lang::En => "Comments",
+        },
+        Text::NoComments => match lang {
+            Lang::Ru => "Пока никто не написал",
+            Lang::En => "No comments yet",
+        },
+        Text::CommentHint => match lang {
+            Lang::Ru => "Добавить комментарий",
+            Lang::En => "Add a comment",
+        },
+        Text::Send => match lang {
+            Lang::Ru => "Отправить",
+            Lang::En => "Send",
         },
     }
 }
