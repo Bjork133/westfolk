@@ -1,16 +1,17 @@
-//! Лента: пока один кадр генератора на весь экран плюс подпись.
+//! Лента: вертикальный кадр генератора, правый рейл, подпись и прогресс.
 //!
-//! Свайп, правый рейл и звук появятся в следующих фазах; сетка уже та же.
+//! Свайп и смена элемента живут в приложении: экран только рисует то, что ему
+//! передали.
 
-use egui::{Align2, Rect, RichText, Sense, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 use crate::i18n::{Lang, Text, theme_text, tr};
-use crate::screens::Preview;
+use crate::screens::FeedFrame;
 use crate::theme::{self, Theme};
 
-pub fn show(ui: &mut Ui, theme: &Theme, lang: Lang, preview: Option<Preview>) {
+pub fn show(ui: &mut Ui, theme: &Theme, lang: Lang, frame: Option<FeedFrame>) {
     let available = ui.available_rect_before_wrap();
-    let Some(preview) = preview else {
+    let Some(frame) = frame else {
         placeholder(ui, theme, lang);
         return;
     };
@@ -28,38 +29,232 @@ pub fn show(ui: &mut Ui, theme: &Theme, lang: Lang, preview: Option<Preview>) {
     }
 
     let rect = Rect::from_center_size(available.center(), vec2(width, height));
-    let response = ui.interact(rect, egui::Id::unique("westfolk_preview"), Sense::hover());
+    ui.interact(rect, egui::Id::unique("westfolk_feed_item"), Sense::hover());
 
     ui.painter().image(
-        preview.texture,
+        frame.texture,
         rect,
         Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-        egui::Color32::WHITE,
+        Color32::WHITE,
     );
 
-    let caption = format!(
-        "{} · {} c",
-        tr(lang, theme_text(preview.theme)),
-        preview.duration_ms / 1000
+    rail(ui, theme, &frame, rect);
+    caption(ui, theme, lang, &frame, rect);
+    progress(ui, &frame, rect);
+}
+
+fn rail(ui: &mut Ui, theme: &Theme, frame: &FeedFrame, rect: Rect) {
+    let x = rect.max.x - 26.0;
+    let step = 58.0;
+    let bottom = rect.max.y - 118.0;
+
+    let items = [
+        (
+            bottom - step * 4.0,
+            Icon::Heart,
+            frame.likes,
+            "westfolk_rail_like",
+        ),
+        (
+            bottom - step * 3.0,
+            Icon::Comment,
+            frame.comments,
+            "westfolk_rail_comment",
+        ),
+        (bottom - step * 2.0, Icon::Bookmark, 0, "westfolk_rail_save"),
+        (bottom - step, Icon::Share, 0, "westfolk_rail_share"),
+    ];
+
+    for (y, icon, count, id) in items {
+        let center = pos2(x, y);
+        let response = ui.interact(
+            Rect::from_center_size(center, vec2(44.0, 44.0)),
+            egui::Id::unique(id),
+            Sense::click(),
+        );
+        let color = if response.hovered() {
+            theme.text
+        } else {
+            Color32::WHITE
+        };
+        draw_icon(ui, icon, center, 28.0, color);
+        if count > 0 {
+            ui.painter().text(
+                pos2(center.x, center.y + 20.0),
+                Align2::CENTER_TOP,
+                short_count(count),
+                theme::Theme::font(theme::FONT_SMALL),
+                color,
+            );
+        }
+    }
+
+    // Аватарка автора с плюсом подписки.
+    let avatar_center = pos2(x, bottom - step * 5.0 - 12.0);
+    let avatar = Color32::from_rgb(frame.avatar[0], frame.avatar[1], frame.avatar[2]);
+    ui.painter().circle_filled(avatar_center, 22.0, avatar);
+    ui.painter().circle_stroke(
+        avatar_center,
+        22.0,
+        Stroke::new(1.5, Color32::from_white_alpha(160)),
     );
-    let anchor = pos2(rect.min.x + 14.0, rect.max.y - 22.0);
-    ui.painter().text(
-        anchor + vec2(1.0, 1.0),
-        Align2::LEFT_CENTER,
-        &caption,
-        theme::Theme::font(theme::FONT_SMALL),
-        egui::Color32::BLACK,
+    let badge = pos2(avatar_center.x, avatar_center.y + 20.0);
+    ui.painter().circle_filled(badge, 9.0, theme.red);
+    let plus = Stroke::new(1.8, Color32::WHITE);
+    ui.painter().line_segment(
+        [pos2(badge.x - 4.0, badge.y), pos2(badge.x + 4.0, badge.y)],
+        plus,
     );
-    ui.painter().text(
-        anchor,
-        Align2::LEFT_CENTER,
-        &caption,
-        theme::Theme::font(theme::FONT_SMALL),
+    ui.painter().line_segment(
+        [pos2(badge.x, badge.y - 4.0), pos2(badge.x, badge.y + 4.0)],
+        plus,
+    );
+
+    // Диск звука: пока просто круг, звук подключается отдельной фазой.
+    let disc_center = pos2(x, bottom);
+    ui.painter()
+        .circle_filled(disc_center, 21.0, theme.surface_raised);
+    ui.painter().circle_stroke(
+        disc_center,
+        21.0,
+        Stroke::new(1.0, Color32::from_white_alpha(120)),
+    );
+    ui.painter()
+        .circle_filled(disc_center, 6.0, Color32::from_white_alpha(200));
+}
+
+fn caption(ui: &mut Ui, theme: &Theme, lang: Lang, frame: &FeedFrame, rect: Rect) {
+    let left = rect.min.x + 14.0;
+    let max_width = (rect.width() - 80.0).max(120.0);
+    let mut y = rect.max.y - 30.0;
+
+    let author_line = format!(
+        "@{}  ·  {} · {} c",
+        frame.author,
+        tr(lang, theme_text(frame.theme)),
+        frame.duration_ms / 1000
+    );
+    let author_galley = ui.painter().layout(
+        author_line,
+        theme::Theme::bold(theme::FONT_SMALL),
         theme.text,
+        max_width,
     );
+    y -= author_galley.size().y;
+    ui.painter()
+        .galley(pos2(left, y), author_galley.clone(), theme.text);
 
-    if response.hovered() {
-        ui.ctx().request_repaint();
+    let caption_galley = ui.painter().layout(
+        frame.caption.clone(),
+        theme::Theme::font(theme::FONT_SMALL),
+        Color32::from_white_alpha(230),
+        max_width,
+    );
+    y -= caption_galley.size().y + 6.0;
+    ui.painter()
+        .galley(pos2(left, y), caption_galley, Color32::WHITE);
+}
+
+fn progress(ui: &mut Ui, frame: &FeedFrame, rect: Rect) {
+    let track = Rect::from_min_size(pos2(rect.min.x, rect.max.y - 3.0), vec2(rect.width(), 2.0));
+    ui.painter()
+        .rect_filled(track, CornerRadius::ZERO, Color32::from_white_alpha(40));
+    let filled = Rect::from_min_size(
+        track.min,
+        vec2(
+            track.width() * frame.progress.clamp(0.0, 1.0),
+            track.height(),
+        ),
+    );
+    ui.painter()
+        .rect_filled(filled, CornerRadius::ZERO, Color32::from_white_alpha(220));
+}
+
+fn short_count(value: i64) -> String {
+    match value {
+        0..=999 => value.to_string(),
+        1_000..=999_999 => format!("{:.1}K", value as f64 / 1_000.0),
+        _ => format!("{:.1}M", value as f64 / 1_000_000.0),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Icon {
+    Heart,
+    Comment,
+    Bookmark,
+    Share,
+}
+
+fn draw_icon(ui: &mut Ui, icon: Icon, center: egui::Pos2, size: f32, color: Color32) {
+    let painter = ui.painter();
+    match icon {
+        Icon::Heart => {
+            let radius = size * 0.26;
+            painter.circle_filled(
+                pos2(center.x - radius * 0.9, center.y - radius * 0.35),
+                radius,
+                color,
+            );
+            painter.circle_filled(
+                pos2(center.x + radius * 0.9, center.y - radius * 0.35),
+                radius,
+                color,
+            );
+            painter.add(Shape::convex_polygon(
+                vec![
+                    pos2(center.x - radius * 1.78, center.y - radius * 0.15),
+                    pos2(center.x + radius * 1.78, center.y - radius * 0.15),
+                    pos2(center.x, center.y + radius * 1.7),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Comment => {
+            let body = Rect::from_center_size(
+                pos2(center.x, center.y - 2.0),
+                vec2(size * 0.95, size * 0.75),
+            );
+            painter.rect_filled(body, CornerRadius::same(9), color);
+            painter.add(Shape::convex_polygon(
+                vec![
+                    pos2(center.x - 5.0, body.max.y - 1.0),
+                    pos2(center.x + 4.0, body.max.y - 1.0),
+                    pos2(center.x - 7.0, body.max.y + 7.0),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Bookmark => {
+            let width = size * 0.62;
+            let height = size * 0.82;
+            let left = center.x - width / 2.0;
+            let right = center.x + width / 2.0;
+            let top = center.y - height / 2.0;
+            let bottom = center.y + height / 2.0;
+            let notch = bottom - height * 0.28;
+            painter.add(Shape::convex_polygon(
+                vec![
+                    pos2(left, top),
+                    pos2(right, top),
+                    pos2(right, bottom),
+                    pos2(center.x, notch),
+                    pos2(left, bottom),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Share => {
+            let stroke = Stroke::new(2.4, color);
+            let tail = pos2(center.x - 11.0, center.y + 9.0);
+            let head = pos2(center.x + 10.0, center.y - 9.0);
+            painter.line_segment([tail, head], stroke);
+            painter.line_segment([head, pos2(head.x - 8.0, head.y + 1.0)], stroke);
+            painter.line_segment([head, pos2(head.x - 1.0, head.y + 8.0)], stroke);
+        }
     }
 }
 
@@ -67,13 +262,13 @@ fn placeholder(ui: &mut Ui, theme: &Theme, lang: Lang) {
     ui.add_space(64.0);
     ui.vertical_centered(|ui| {
         ui.label(
-            RichText::new(tr(lang, Text::FeedPlaceholder))
+            egui::RichText::new(tr(lang, Text::FeedPlaceholder))
                 .size(theme::FONT_TITLE)
                 .color(theme.text),
         );
         ui.add_space(10.0);
         ui.label(
-            RichText::new(tr(lang, Text::FeedHint))
+            egui::RichText::new(tr(lang, Text::FeedHint))
                 .size(theme::FONT_BODY)
                 .color(theme.text_dim),
         );

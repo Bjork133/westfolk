@@ -20,6 +20,7 @@ publish = false
 [workspace.dependencies]
 westfolk-core = { path = "crates/core" }
 westfolk-gfx = { path = "crates/gfx" }
+westfolk-sim = { path = "crates/sim" }
 westfolk-db = { path = "crates/db" }
 westfolk-ui = { path = "crates/ui" }
 

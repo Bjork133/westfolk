@@ -2871,6 +2871,7 @@ dependencies = [
  "westfolk-core",
  "westfolk-db",
  "westfolk-gfx",
+ "westfolk-sim",
  "westfolk-ui",
 ]
 
@@ -2908,6 +2909,11 @@ dependencies = [
 [[package]]
 name = "westfolk-sim"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "westfolk-core",
+ "westfolk-db",
+]
 
 [[package]]
 name = "westfolk-snd"

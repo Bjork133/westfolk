@@ -200,6 +200,10 @@ impl Rng {
     pub fn from_key(key: &Key) -> Self {
         let mut bytes = [0u8; 8];
         bytes.copy_from_slice(&key.as_bytes()[..8]);
+        Self::from_bytes(bytes)
+    }
+
+    pub fn from_bytes(bytes: [u8; 8]) -> Self {
         Self(u64::from_le_bytes(bytes))
     }
 

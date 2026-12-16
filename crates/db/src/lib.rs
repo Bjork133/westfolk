@@ -189,6 +189,131 @@ impl Db {
     }
 }
 
+/// Автор в базе — минимальный набор для ленты.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorRow {
+    pub id: i64,
+    pub author_key: Option<String>,
+    pub name: String,
+}
+
+/// Видео в базе: параметры лежат JSON-ом, тема и длительность дублируются
+/// для запросов и сортировок.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoRow {
+    pub id: i64,
+    pub author_id: i64,
+    pub video_key: String,
+    pub theme: String,
+    pub duration_ms: u32,
+    pub params_json: String,
+    pub caption: String,
+    pub created_at: i64,
+}
+
+/// Данные для записи нового видео.
+pub struct NewVideo<'a> {
+    pub author_id: i64,
+    pub video_key: &'a str,
+    pub period_index: u64,
+    pub slot: u32,
+    pub content_type: &'a str,
+    pub theme: &'a str,
+    pub duration_ms: u32,
+    pub params_json: &'a str,
+    pub caption: &'a str,
+    pub source: &'a str,
+    pub created_at: i64,
+}
+
+impl Db {
+    /// Создаёт автора по ключу, если его ещё нет, и возвращает id.
+    pub fn ensure_author(
+        &self,
+        key_hex: &str,
+        name: &str,
+        origin: &str,
+        created_at: i64,
+    ) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO authors(author_key, name, origin, created_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(author_key) DO NOTHING",
+            rusqlite::params![key_hex, name, origin, created_at],
+        )?;
+        self.conn
+            .query_row(
+                "SELECT id FROM authors WHERE author_key = ?1",
+                [key_hex],
+                |row| row.get(0),
+            )
+            .map_err(DbError::from)
+    }
+
+    /// Создаёт видео по ключу, если его ещё нет, и возвращает id.
+    pub fn ensure_video(&self, video: &NewVideo<'_>) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO videos(author_id, video_key, period_index, slot, content_type, theme,
+                                duration_ms, params, caption, source, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT(video_key) DO NOTHING",
+            rusqlite::params![
+                video.author_id,
+                video.video_key,
+                video.period_index as i64,
+                video.slot as i64,
+                video.content_type,
+                video.theme,
+                video.duration_ms,
+                video.params_json,
+                video.caption,
+                video.source,
+                video.created_at
+            ],
+        )?;
+        self.conn
+            .query_row(
+                "SELECT id FROM videos WHERE video_key = ?1",
+                [video.video_key],
+                |row| row.get(0),
+            )
+            .map_err(DbError::from)
+    }
+
+    /// Свежие видео вместе с авторами: основа ленты.
+    pub fn feed_videos(&self, limit: u32) -> Result<Vec<(VideoRow, AuthorRow)>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT v.id, v.author_id, v.video_key, v.theme, v.duration_ms, v.params, v.caption,
+                    v.created_at, a.id, a.author_key, a.name
+             FROM videos v JOIN authors a ON a.id = v.author_id
+             WHERE v.content_type != 'sound'
+             ORDER BY v.created_at DESC, v.id ASC
+             LIMIT ?1",
+        )?;
+        let rows = statement.query_map([limit], |row| {
+            Ok((
+                VideoRow {
+                    id: row.get(0)?,
+                    author_id: row.get(1)?,
+                    video_key: row.get(2)?,
+                    theme: row.get(3)?,
+                    duration_ms: row.get(4)?,
+                    params_json: row.get(5)?,
+                    caption: row.get(6)?,
+                    created_at: row.get(7)?,
+                },
+                AuthorRow {
+                    id: row.get(8)?,
+                    author_key: row.get(9)?,
+                    name: row.get(10)?,
+                },
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(DbError::from)
+    }
+}
+
 fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

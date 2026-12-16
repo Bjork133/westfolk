@@ -7,7 +7,9 @@
 pub mod content;
 mod key;
 pub mod settings;
+pub mod text;
 
+pub use content::Rng;
 pub use content::{ContentType, NoiseParams, Palette, VideoParams};
 pub use key::{Key, KeyError};
 pub use settings::{Alphabets, LangPref, Settings, TastePoint, Theme};

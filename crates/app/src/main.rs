@@ -2,10 +2,11 @@
 
 use eframe::egui;
 use eframe::wgpu;
-use westfolk_core::{Settings, VideoParams, WorldSeed, author_key, video_key};
+use westfolk_core::{Settings, VideoParams, WorldSeed};
 use westfolk_db::{Db, World, default_db_path};
 use westfolk_gfx::FrameOptions;
-use westfolk_ui::screens::Preview;
+use westfolk_sim::feed::{FeedEntry, materialize};
+use westfolk_ui::screens::FeedFrame;
 use westfolk_ui::shell::{self, Shell};
 use westfolk_ui::theme;
 
@@ -69,15 +70,75 @@ impl VideoView {
     }
 }
 
+/// Состояние ленты: список видео, текущий индекс и момент, когда элемент
+/// появился на экране.
+struct Feed {
+    entries: Vec<FeedEntry>,
+    index: usize,
+    started: f64,
+    scroll: f32,
+}
+
+impl Feed {
+    fn new(entries: Vec<FeedEntry>) -> Self {
+        Self {
+            entries,
+            index: 0,
+            started: 0.0,
+            scroll: 0.0,
+        }
+    }
+
+    fn current(&self) -> Option<&FeedEntry> {
+        self.entries.get(self.index)
+    }
+
+    fn step(&mut self, delta: i32, now: f64) {
+        if self.entries.is_empty() || delta == 0 {
+            return;
+        }
+        let length = self.entries.len() as i64;
+        self.index = ((self.index as i64 + i64::from(delta)).rem_euclid(length)) as usize;
+        self.started = now;
+    }
+
+    /// Колесо и перетаскивание двигают ленту, когда накопился заметный сдвиг.
+    fn feed_gesture(&mut self, ui: &egui::Ui, now: f64) {
+        let scroll = ui.input(|input| input.smooth_scroll_delta.y);
+        let dragged = if ui.input(|input| input.pointer.primary_down()) {
+            ui.input(|input| input.pointer.delta().y)
+        } else {
+            0.0
+        };
+        self.scroll += scroll + dragged;
+
+        const THRESHOLD: f32 = 90.0;
+        if self.scroll <= -THRESHOLD {
+            self.step(1, now);
+            self.scroll = 0.0;
+        } else if self.scroll >= THRESHOLD {
+            self.step(-1, now);
+            self.scroll = 0.0;
+        }
+
+        if ui.input(|input| input.key_pressed(egui::Key::ArrowDown))
+            || ui.input(|input| input.key_pressed(egui::Key::Space))
+        {
+            self.step(1, now);
+        }
+        if ui.input(|input| input.key_pressed(egui::Key::ArrowUp)) {
+            self.step(-1, now);
+        }
+    }
+}
+
 struct Westfolk {
     shell: Shell,
     settings: Settings,
     db: Db,
-    seed: WorldSeed,
     seed_hex: String,
     epoch: i64,
-    slot: u32,
-    params: VideoParams,
+    feed: Feed,
     video: Option<VideoView>,
 }
 
@@ -111,58 +172,76 @@ impl Westfolk {
             Settings::default()
         });
 
-        let slot = 0;
+        if let Err(err) = materialize(&db, &world.seed, &settings) {
+            eprintln!("westfolk: мир не материализуется: {err}");
+        }
+        let entries = westfolk_sim::feed::feed(&db, &settings, 60).unwrap_or_else(|err| {
+            eprintln!("westfolk: лента не собирается: {err}");
+            Vec::new()
+        });
+
         Self {
             shell: Shell::new(),
             settings,
             db,
-            seed: world.seed,
             seed_hex: world.seed_hex(),
             epoch: world.epoch,
-            slot,
-            params: params_for(&world.seed, slot),
+            feed: Feed::new(entries),
             video: None,
         }
     }
 
-    /// Следующий слот: временный способ посмотреть разные темы до появления ленты.
-    fn step_slot(&mut self, delta: i64) {
-        let next = (self.slot as i64 + delta).rem_euclid(64) as u32;
-        self.slot = next;
-        self.params = params_for(&self.seed, next);
+    fn reload_feed(&mut self) {
+        match westfolk_sim::feed::feed(&self.db, &self.settings, 60) {
+            Ok(entries) => {
+                self.feed.entries = entries;
+                self.feed.index = 0;
+                self.feed.started = 0.0;
+            }
+            Err(err) => eprintln!("westfolk: лента не пересобирается: {err}"),
+        }
     }
 }
 
 impl eframe::App for Westfolk {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        if ui.input(|input| input.key_pressed(egui::Key::ArrowRight)) {
-            self.step_slot(1);
-        }
-        if ui.input(|input| input.key_pressed(egui::Key::ArrowLeft)) {
-            self.step_slot(-1);
+        let now = ui.input(|input| input.time);
+        self.feed.feed_gesture(ui, now);
+        if self.feed.started == 0.0 {
+            self.feed.started = now;
         }
 
-        let mut preview = None;
+        let mut feed_frame = None;
 
         if let Some(render_state) = frame.wgpu_render_state() {
             if self.video.is_none() {
                 self.video = Some(VideoView::new(render_state));
             }
-            if let Some(video) = self.video.as_ref() {
-                let duration = (self.params.duration_ms as f32 / 1000.0).max(0.1);
-                let time = (ui.input(|input| input.time) as f32) % duration;
+
+            if let (Some(video), Some(entry)) = (self.video.as_ref(), self.feed.current()) {
+                let duration = (entry.params.duration_ms as f32 / 1000.0).max(0.1);
+                let elapsed = (now - self.feed.started).max(0.0) as f32;
+                let time = elapsed % duration;
+
                 video.render(
                     render_state,
-                    &self.params,
+                    &entry.params,
                     FrameOptions {
                         time,
                         smoothness: self.settings.smoothness,
                     },
                 );
-                preview = Some(Preview {
+
+                feed_frame = Some(FeedFrame {
                     texture: video.texture_id,
-                    theme: self.params.theme,
-                    duration_ms: self.params.duration_ms,
+                    theme: entry.params.theme,
+                    duration_ms: entry.params.duration_ms,
+                    author: entry.author_name.clone(),
+                    caption: entry.caption.clone(),
+                    likes: 0,
+                    comments: 0,
+                    progress: time / duration,
+                    avatar: avatar_color(&entry.author_key),
                 });
             }
             ui.ctx().request_repaint();
@@ -174,23 +253,32 @@ impl eframe::App for Westfolk {
             &mut self.settings,
             &self.seed_hex,
             self.epoch,
-            preview,
+            feed_frame,
         );
 
         if changed {
             match self.db.save_settings(&self.settings) {
-                Ok(saved) => self.settings = saved,
+                Ok(saved) => {
+                    self.settings = saved;
+                    self.reload_feed();
+                }
                 Err(err) => eprintln!("westfolk: настройки не сохранились: {err}"),
             }
         }
     }
 }
 
-/// Кадр демонстрации: видео из ключа автора №0, слот `slot`.
-///
-/// Лента в следующей фазе будет выбирать слоты сама; сейчас слоты листаются
-/// стрелками влево и вправо.
-fn params_for(seed: &WorldSeed, slot: u32) -> VideoParams {
-    let author = author_key(seed, 0);
-    VideoParams::from_key(&video_key(&author, 0, slot))
+/// Цвет аватарки из ключа автора: пока авторы не рисуют настоящие.
+fn avatar_color(author_key: &str) -> [u8; 3] {
+    let bytes = author_key.as_bytes();
+    let mut hash = 2_166_136_261u32;
+    for byte in bytes {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    [
+        90 + (hash % 120) as u8,
+        90 + ((hash >> 8) % 120) as u8,
+        90 + ((hash >> 16) % 120) as u8,
+    ]
 }
