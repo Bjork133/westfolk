@@ -1,6 +1,7 @@
 //! westfolk — оффлайн-мир видео, который живёт из одного зерна.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::sync::Arc;
 
 use eframe::egui;
@@ -15,7 +16,9 @@ use westfolk_ui::screens::editor::EditorState;
 use westfolk_ui::screens::inbox::{InboxAction, InboxItem, InboxKind};
 use westfolk_ui::screens::profile::{ProfileAction, ProfileTile, ProfileView};
 use westfolk_ui::screens::search::{SearchAction, SearchAuthor, SearchVideo, SearchView};
-use westfolk_ui::screens::{CommentView, CommentsOutcome, CommentsSheet, FeedAction, FeedFrame};
+use westfolk_ui::screens::{
+    CommentView, CommentsOutcome, CommentsSheet, FeedAction, FeedFrame, ShareOutcome, ShareSheet,
+};
 use westfolk_ui::shell::{self, Nav, Screen, Shell};
 use westfolk_ui::theme;
 
@@ -37,7 +40,7 @@ fn main() -> eframe::Result {
 
 /// Кадр генератора, живущий в GPU-текстуре и отданный в egui.
 struct VideoView {
-    _texture: wgpu::Texture,
+    texture: wgpu::Texture,
     view: wgpu::TextureView,
     renderer: westfolk_gfx::VideoRenderer,
     texture_id: egui::TextureId,
@@ -54,12 +57,16 @@ impl VideoView {
             wgpu::FilterMode::Linear,
         );
         Self {
-            _texture: texture,
+            texture,
             view,
             renderer: westfolk_gfx::VideoRenderer::new(&render_state.device),
             texture_id,
             size,
         }
+    }
+
+    fn texture(&self) -> &wgpu::Texture {
+        &self.texture
     }
 
     fn render(
@@ -171,6 +178,10 @@ struct Westfolk {
     search_done: String,
     inbox: Vec<InboxItem>,
     collection: Option<CollectionView>,
+    share: Option<ShareSheet>,
+    pending_download: Option<i64>,
+    panel_comments: Vec<CommentView>,
+    panel_loaded: Option<i64>,
 }
 
 impl Westfolk {
@@ -255,7 +266,96 @@ impl Westfolk {
             search_done: String::new(),
             inbox: Vec::new(),
             collection: None,
+            share: None,
+            pending_download: None,
+            panel_comments: Vec::new(),
+            panel_loaded: None,
         }
+    }
+
+    /// Рендерит видео в кадры, кодирует mp4 через ffmpeg и возвращает путь.
+    fn export_video(
+        &self,
+        render_state: &eframe::egui_wgpu::RenderState,
+        entry: &FeedEntry,
+    ) -> Result<String, String> {
+        const FPS: u32 = 24;
+        const MAX_SECONDS: f32 = 20.0;
+
+        let video = self.video.as_ref().ok_or("нет рендера")?;
+        let seconds = (entry.composition.duration_ms() as f32 / 1000.0).min(MAX_SECONDS);
+        let frames = (seconds * FPS as f32).max(1.0) as u32;
+
+        let directory = westfolk_db::data_dir().join("export");
+        std::fs::create_dir_all(&directory).map_err(|err| err.to_string())?;
+
+        let wav = directory.join(format!("sound-{}.wav", entry.video_id));
+        let samples = westfolk_snd::render(&entry.sound_recipe, westfolk_snd::SAMPLE_RATE);
+        westfolk_snd::write_wav(&wav, &samples, westfolk_snd::SAMPLE_RATE)
+            .map_err(|err| err.to_string())?;
+
+        let output = directory.join(format!("westfolk-{}.mp4", entry.video_id));
+        let mut child = std::process::Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-loglevel",
+                "error",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "-s",
+                &format!("{}x{}", video.size.0, video.size.1),
+                "-r",
+                &FPS.to_string(),
+                "-i",
+                "-",
+                "-i",
+                wav.to_str().unwrap_or("sound.wav"),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-shortest",
+                output.to_str().unwrap_or("westfolk.mp4"),
+            ])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|err| format!("ffmpeg не запустился: {err}"))?;
+
+        let mut stdin = child.stdin.take().ok_or("у ffmpeg нет stdin")?;
+        for frame in 0..frames {
+            let time = frame as f32 / FPS as f32;
+            video.render(
+                render_state,
+                &entry.composition,
+                FrameOptions {
+                    time,
+                    smoothness: self.settings.smoothness,
+                },
+            );
+            let pixels = westfolk_gfx::read_pixels(
+                &render_state.device,
+                &render_state.queue,
+                video.texture(),
+                video.size.0,
+                video.size.1,
+            );
+            stdin.write_all(&pixels).map_err(|err| err.to_string())?;
+        }
+        drop(stdin);
+
+        let status = child.wait().map_err(|err| err.to_string())?;
+        if !status.success() {
+            return Err(format!("ffmpeg завершился с {status}"));
+        }
+        Ok(output.display().to_string())
     }
 
     fn collection_tiles(&self, rows: Vec<westfolk_db::VideoRow>) -> Vec<CollectionTile> {
@@ -610,7 +710,10 @@ impl Westfolk {
                 self.open_comments(entry.video_id);
                 Ok(())
             }
-            FeedAction::Share => Ok(()),
+            FeedAction::Share => {
+                self.share = Some(ShareSheet::default());
+                Ok(())
+            }
             FeedAction::OpenAuthor => {
                 self.open_profile(entry.author_id);
                 Ok(())
@@ -679,8 +782,49 @@ impl Westfolk {
 
 impl eframe::App for Westfolk {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let wide = ui.available_width() >= westfolk_ui::theme::DESKTOP_BREAKPOINT;
+        if wide && self.shell.screen == Screen::Feed {
+            if let Some(entry) = self.feed.current() {
+                if self.panel_loaded != Some(entry.video_id) {
+                    self.panel_comments = self
+                        .db
+                        .comments(entry.video_id, 100)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|row| CommentView {
+                            author: row.author_name,
+                            body: row.body,
+                            is_user: row.is_user,
+                        })
+                        .collect();
+                    self.panel_loaded = Some(entry.video_id);
+                }
+            }
+        }
+
         if self.shell.screen == Screen::Search && self.search.query.trim() != self.search_done {
             self.run_search();
+        }
+
+        if let Some(video_id) = self.pending_download {
+            if let Some(render_state) = frame.wgpu_render_state() {
+                self.pending_download = None;
+                if let Some(entry) = self
+                    .feed
+                    .entries
+                    .iter()
+                    .find(|entry| entry.video_id == video_id)
+                    .cloned()
+                {
+                    let result = self.export_video(render_state, &entry);
+                    if let Some(share) = self.share.as_mut() {
+                        share.status = Some(match result {
+                            Ok(path) => format!("готово: {path}"),
+                            Err(err) => format!("ошибка: {err}"),
+                        });
+                    }
+                }
+            }
         }
 
         let now = ui.input(|input| input.time);
@@ -807,6 +951,8 @@ impl eframe::App for Westfolk {
                 search: Some(&mut self.search),
                 inbox: Some((&self.inbox, now_unix())),
                 collection: self.collection.as_ref(),
+                share: self.share.as_mut(),
+                panel_comments: Some(&self.panel_comments),
             },
         );
 
@@ -837,6 +983,7 @@ impl eframe::App for Westfolk {
         match outcome.nav_clicked {
             Some(Nav::Profile) => self.open_profile(self.user_id),
             Some(Nav::Inbox) => self.open_inbox(),
+            Some(Nav::Friends) => self.shell.screen = Screen::Search,
             Some(Nav::Home) => self.shell.screen = Screen::Feed,
             Some(Nav::Create) => {
                 let key = WorldSeed::random().key();
@@ -876,6 +1023,28 @@ impl eframe::App for Westfolk {
 
         if let Some(InboxAction::OpenVideo(video_id)) = outcome.inbox {
             self.open_video(video_id);
+        }
+
+        match outcome.feed.share {
+            ShareOutcome::Close => self.share = None,
+            ShareOutcome::CopyLink => {
+                if let Some(entry) = entry.as_ref() {
+                    ui.ctx()
+                        .copy_text(format!("westfolk://video/{}", entry.video_id));
+                    if let Some(share) = self.share.as_mut() {
+                        share.status = Some("код скопирован".to_owned());
+                    }
+                }
+            }
+            ShareOutcome::Download => {
+                if let Some(entry) = entry.as_ref() {
+                    self.pending_download = Some(entry.video_id);
+                    if let Some(share) = self.share.as_mut() {
+                        share.status = Some("рендерю кадры…".to_owned());
+                    }
+                }
+            }
+            ShareOutcome::None => {}
         }
 
         match outcome.feed.comments {

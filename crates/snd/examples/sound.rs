@@ -2,8 +2,6 @@
 //!
 //! `cargo run -p westfolk-snd --example sound -- export/sound.wav`
 
-use std::io::Write;
-
 use westfolk_core::{SoundRecipe, WorldSeed, author_key, sound_key};
 
 fn main() {
@@ -19,7 +17,12 @@ fn main() {
     let recipe = SoundRecipe::from_key(&sound_key(&author, 0, 0));
     let samples = westfolk_snd::render(&recipe, westfolk_snd::SAMPLE_RATE);
 
-    write_wav(&path, &samples, westfolk_snd::SAMPLE_RATE).expect("WAV записывается");
+    westfolk_snd::write_wav(
+        std::path::Path::new(&path),
+        &samples,
+        westfolk_snd::SAMPLE_RATE,
+    )
+    .expect("WAV записывается");
 
     let peak = samples
         .iter()
@@ -31,30 +34,4 @@ fn main() {
         recipe.tempo_bpm,
         recipe.scale
     );
-}
-
-fn write_wav(path: &str, samples: &[f32], sample_rate: u32) -> std::io::Result<()> {
-    let channels: u16 = 2;
-    let bits: u16 = 16;
-    let data_len = (samples.len() * 2) as u32;
-    let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
-
-    file.write_all(b"RIFF")?;
-    file.write_all(&(36 + data_len).to_le_bytes())?;
-    file.write_all(b"WAVEfmt ")?;
-    file.write_all(&16u32.to_le_bytes())?;
-    file.write_all(&1u16.to_le_bytes())?;
-    file.write_all(&channels.to_le_bytes())?;
-    file.write_all(&sample_rate.to_le_bytes())?;
-    file.write_all(&(sample_rate * u32::from(channels) * u32::from(bits) / 8).to_le_bytes())?;
-    file.write_all(&(channels * bits / 8).to_le_bytes())?;
-    file.write_all(&bits.to_le_bytes())?;
-    file.write_all(b"data")?;
-    file.write_all(&data_len.to_le_bytes())?;
-
-    for sample in samples {
-        let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
-        file.write_all(&value.to_le_bytes())?;
-    }
-    file.flush()
 }

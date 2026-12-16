@@ -11,7 +11,9 @@ use egui::{
 
 use crate::i18n::{Lang, Text, theme_text, tr};
 use crate::icons::{IconKind, Icons};
-use crate::screens::{CommentsOutcome, CommentsSheet, FeedAction, FeedFrame, FeedResponse};
+use crate::screens::{
+    CommentsOutcome, CommentsSheet, FeedAction, FeedFrame, FeedResponse, ShareOutcome, ShareSheet,
+};
 use crate::theme::{self, Theme};
 
 pub fn show(
@@ -20,6 +22,7 @@ pub fn show(
     lang: Lang,
     frame: Option<FeedFrame>,
     sheet: Option<&mut CommentsSheet>,
+    share: Option<&mut ShareSheet>,
     icons: Option<&Icons>,
 ) -> FeedResponse {
     let mut response = FeedResponse::default();
@@ -58,8 +61,99 @@ pub fn show(
     if let Some(sheet) = sheet {
         response.comments = comments_sheet(ui, theme, lang, &frame, rect, sheet);
     }
+    if let Some(share) = share {
+        response.share = share_sheet(ui, theme, lang, rect, share);
+    }
 
     response
+}
+
+fn share_sheet(
+    ui: &mut Ui,
+    theme: &Theme,
+    lang: Lang,
+    rect: Rect,
+    share: &mut ShareSheet,
+) -> ShareOutcome {
+    let top = rect.min.y + rect.height() * 0.55;
+    let sheet_rect = Rect::from_min_max(pos2(rect.min.x, top), rect.max);
+    ui.painter().rect_filled(
+        sheet_rect,
+        CornerRadius {
+            nw: 14,
+            ne: 14,
+            sw: 0,
+            se: 0,
+        },
+        theme.surface,
+    );
+
+    let mut outcome = ShareOutcome::None;
+    let inner = sheet_rect.shrink2(vec2(14.0, 10.0));
+    let mut sheet_ui = ui.new_child(
+        UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+
+    sheet_ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(tr(lang, Text::Sharing))
+                .size(theme::FONT_BODY)
+                .color(theme.text),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let close = ui.add(
+                egui::Label::new(
+                    RichText::new("×")
+                        .size(theme::FONT_TITLE)
+                        .color(theme.text_dim),
+                )
+                .sense(Sense::click()),
+            );
+            if close.clicked() {
+                outcome = ShareOutcome::Close;
+            }
+        });
+    });
+
+    sheet_ui.add_space(8.0);
+    sheet_ui.horizontal(|ui| {
+        let download = egui::Button::new(
+            RichText::new(tr(lang, Text::Download))
+                .size(theme::FONT_SMALL)
+                .color(theme.bg),
+        )
+        .fill(theme.text)
+        .corner_radius(theme::RADIUS_PILL)
+        .min_size(vec2(130.0, 32.0));
+        if ui.add(download).clicked() {
+            outcome = ShareOutcome::Download;
+        }
+
+        let copy = egui::Button::new(
+            RichText::new(tr(lang, Text::CopyLink))
+                .size(theme::FONT_SMALL)
+                .color(theme.text),
+        )
+        .fill(theme.surface_raised)
+        .corner_radius(theme::RADIUS_PILL)
+        .min_size(vec2(130.0, 32.0));
+        if ui.add(copy).clicked() {
+            outcome = ShareOutcome::CopyLink;
+        }
+    });
+
+    if let Some(status) = &share.status {
+        sheet_ui.add_space(8.0);
+        sheet_ui.label(
+            RichText::new(status)
+                .size(theme::FONT_SMALL)
+                .color(theme.cyan),
+        );
+    }
+
+    outcome
 }
 
 fn rail(

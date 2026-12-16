@@ -138,6 +138,9 @@ pub enum Text {
     Arp,
     Listen,
     Hashtag,
+    Download,
+    CopyLink,
+    Sharing,
 }
 
 /// Подпись темы генератора.
@@ -485,6 +488,18 @@ pub fn tr(lang: Lang, key: Text) -> &'static str {
         Text::Hashtag => match lang {
             Lang::Ru => "Хештег",
             Lang::En => "Hashtag",
+        },
+        Text::Download => match lang {
+            Lang::Ru => "Скачать mp4",
+            Lang::En => "Download mp4",
+        },
+        Text::CopyLink => match lang {
+            Lang::Ru => "Скопировать код",
+            Lang::En => "Copy code",
+        },
+        Text::Sharing => match lang {
+            Lang::Ru => "Поделиться",
+            Lang::En => "Share",
         },
     }
 }

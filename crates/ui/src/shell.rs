@@ -14,7 +14,7 @@ use crate::screens::editor::{self, EditorAction, EditorState};
 use crate::screens::inbox::{InboxAction, InboxItem};
 use crate::screens::profile::{ProfileAction, ProfileView};
 use crate::screens::search::{SearchAction, SearchView};
-use crate::screens::{CommentsSheet, FeedFrame, FeedResponse};
+use crate::screens::{CommentView, CommentsSheet, FeedFrame, FeedResponse, ShareSheet};
 use crate::theme::{self, Theme};
 use crate::widgets;
 
@@ -93,6 +93,8 @@ pub struct View<'a> {
     pub search: Option<&'a mut SearchView>,
     pub inbox: Option<(&'a [InboxItem], i64)>,
     pub collection: Option<&'a CollectionView>,
+    pub share: Option<&'a mut ShareSheet>,
+    pub panel_comments: Option<&'a [CommentView]>,
 }
 
 /// Рисует кадр и возвращает то, на что приложению нужно отреагировать.
@@ -110,6 +112,8 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
         search,
         inbox,
         collection,
+        share,
+        panel_comments,
     } = view;
     let theme = theme::DARK;
     let lang = i18n::resolve(settings.lang);
@@ -121,6 +125,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
     let mut search_action = None;
     let mut inbox_action = None;
     let mut collection_action = None;
+    let wide = ui.available_width() >= theme::DESKTOP_BREAKPOINT;
 
     egui::Panel::top("westfolk_tabs")
         .exact_size(theme::TAB_BAR_HEIGHT)
@@ -141,7 +146,25 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
             }
         });
 
-    if matches!(shell.screen, Screen::Feed | Screen::Profile | Screen::Inbox) {
+    if wide && shell.screen == Screen::Feed {
+        egui::Panel::left("westfolk_sidebar")
+            .exact_size(200.0)
+            .show_separator_line(false)
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                nav_clicked = sidebar(ui, &theme, shell, lang);
+            });
+
+        egui::Panel::right("westfolk_comments_panel")
+            .exact_size(300.0)
+            .show_separator_line(false)
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                comments_panel(ui, &theme, lang, panel_comments.unwrap_or(&[]));
+            });
+    }
+
+    if !wide && matches!(shell.screen, Screen::Feed | Screen::Profile | Screen::Inbox) {
         egui::Panel::bottom("westfolk_nav")
             .exact_size(theme::NAV_BAR_HEIGHT)
             .show_separator_line(false)
@@ -150,7 +173,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
     }
 
     egui::CentralPanel::default().show(ui, |ui| match shell.screen {
-        Screen::Feed => feed = screens::feed::show(ui, &theme, lang, frame, sheet, icons),
+        Screen::Feed => feed = screens::feed::show(ui, &theme, lang, frame, sheet, share, icons),
         Screen::Settings => {
             changed = screens::settings::show(ui, &theme, lang, settings, seed_hex, epoch);
         }
@@ -282,6 +305,80 @@ fn feed_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
     if widgets::menu_button(ui, menu_rect, theme).clicked() {
         shell.screen = Screen::Settings;
     }
+}
+
+fn sidebar(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) -> Option<Nav> {
+    let mut clicked = None;
+    let items = [
+        (Nav::Home, tr(lang, Text::Home)),
+        (Nav::Friends, tr(lang, Text::Search)),
+        (Nav::Create, tr(lang, Text::Create)),
+        (Nav::Inbox, tr(lang, Text::Inbox)),
+        (Nav::Profile, tr(lang, Text::Profile)),
+    ];
+    for (nav, label) in items {
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+        if response.hovered() {
+            ui.painter()
+                .rect_filled(rect, theme::RADIUS_MD, theme.surface);
+        }
+        let color = if shell.nav == nav {
+            theme.text
+        } else {
+            theme.text_dim
+        };
+        ui.painter().text(
+            pos2(rect.min.x + 14.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            theme::Theme::bold(theme::FONT_BODY),
+            color,
+        );
+        if response.clicked() {
+            shell.nav = nav;
+            clicked = Some(nav);
+        }
+    }
+    clicked
+}
+
+fn comments_panel(ui: &mut Ui, theme: &Theme, lang: Lang, comments: &[CommentView]) {
+    ui.add_space(16.0);
+    ui.label(
+        egui::RichText::new(tr(lang, Text::Comments))
+            .size(theme::FONT_BODY)
+            .color(theme.text),
+    );
+    ui.add_space(8.0);
+    if comments.is_empty() {
+        ui.label(
+            egui::RichText::new(tr(lang, Text::NoComments))
+                .size(theme::FONT_SMALL)
+                .color(theme.text_dim),
+        );
+        return;
+    }
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        for comment in comments {
+            let color = if comment.is_user {
+                theme.cyan
+            } else {
+                theme.text_dim
+            };
+            ui.label(
+                egui::RichText::new(format!("@{}", comment.author))
+                    .size(theme::FONT_SMALL)
+                    .color(color),
+            );
+            ui.label(
+                egui::RichText::new(&comment.body)
+                    .size(theme::FONT_SMALL)
+                    .color(theme.text),
+            );
+            ui.add_space(8.0);
+        }
+    });
 }
 
 fn collection_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang, is_sound: bool) {

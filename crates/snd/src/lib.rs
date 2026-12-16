@@ -144,6 +144,35 @@ pub fn peaks(samples: &[f32], buckets: usize) -> Vec<f32> {
     result
 }
 
+/// Пишет стерео-буфер в WAV 16 бит. Нужно экспорту и примеру.
+pub fn write_wav(path: &std::path::Path, samples: &[f32], sample_rate: u32) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let channels: u16 = 2;
+    let bits: u16 = 16;
+    let data_len = (samples.len() * 2) as u32;
+    let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
+
+    file.write_all(b"RIFF")?;
+    file.write_all(&(36 + data_len).to_le_bytes())?;
+    file.write_all(b"WAVEfmt ")?;
+    file.write_all(&16u32.to_le_bytes())?;
+    file.write_all(&1u16.to_le_bytes())?;
+    file.write_all(&channels.to_le_bytes())?;
+    file.write_all(&sample_rate.to_le_bytes())?;
+    file.write_all(&(sample_rate * u32::from(channels) * u32::from(bits) / 8).to_le_bytes())?;
+    file.write_all(&(channels * bits / 8).to_le_bytes())?;
+    file.write_all(&bits.to_le_bytes())?;
+    file.write_all(b"data")?;
+    file.write_all(&data_len.to_le_bytes())?;
+
+    for sample in samples {
+        let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
+        file.write_all(&value.to_le_bytes())?;
+    }
+    file.flush()
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum AudioError {
     #[error("нет устройства вывода звука")]

@@ -58,6 +58,21 @@ pub struct CommentsSheet {
     pub draft: String,
 }
 
+/// Состояние шторки «Поделиться».
+#[derive(Clone, Debug, Default)]
+pub struct ShareSheet {
+    pub status: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ShareOutcome {
+    #[default]
+    None,
+    Close,
+    Download,
+    CopyLink,
+}
+
 /// Что шторка просит у приложения.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum CommentsOutcome {
@@ -72,4 +87,5 @@ pub enum CommentsOutcome {
 pub struct FeedResponse {
     pub action: Option<FeedAction>,
     pub comments: CommentsOutcome,
+    pub share: ShareOutcome,
 }
