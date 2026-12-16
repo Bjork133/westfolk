@@ -129,6 +129,14 @@ pub enum Text {
     Opacity,
     Layer,
     RemoveLayer,
+    Root,
+    Tempo,
+    Brightness,
+    NoiseLevel,
+    Pad,
+    Waveform,
+    Arp,
+    Listen,
 }
 
 /// Подпись темы генератора.
@@ -440,6 +448,38 @@ pub fn tr(lang: Lang, key: Text) -> &'static str {
         Text::RemoveLayer => match lang {
             Lang::Ru => "Удалить слой",
             Lang::En => "Remove layer",
+        },
+        Text::Root => match lang {
+            Lang::Ru => "Тоника, Гц",
+            Lang::En => "Root, Hz",
+        },
+        Text::Tempo => match lang {
+            Lang::Ru => "Темп",
+            Lang::En => "Tempo",
+        },
+        Text::Brightness => match lang {
+            Lang::Ru => "Яркость",
+            Lang::En => "Brightness",
+        },
+        Text::NoiseLevel => match lang {
+            Lang::Ru => "Шум",
+            Lang::En => "Noise",
+        },
+        Text::Pad => match lang {
+            Lang::Ru => "Подложка",
+            Lang::En => "Pad",
+        },
+        Text::Waveform => match lang {
+            Lang::Ru => "Осциллятор",
+            Lang::En => "Waveform",
+        },
+        Text::Arp => match lang {
+            Lang::Ru => "Арпеджио",
+            Lang::En => "Arp",
+        },
+        Text::Listen => match lang {
+            Lang::Ru => "Прослушать",
+            Lang::En => "Listen",
         },
     }
 }

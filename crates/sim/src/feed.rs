@@ -6,8 +6,8 @@
 
 use westfolk_core::text;
 use westfolk_core::{
-    Composition, Key, Rng, Settings, Theme, VideoParams, WorldSeed, author_key, child_key,
-    video_key,
+    Composition, Key, Rng, Settings, SoundRecipe, Theme, VideoParams, WorldSeed, author_key,
+    child_key, video_key,
 };
 use westfolk_db::{Db, DbError, NewVideo};
 
@@ -25,8 +25,8 @@ pub struct FeedEntry {
     pub author_key: String,
     pub composition: Composition,
     pub caption: String,
-    /// Ключ звука этого видео (hex) и его вавилонское имя.
-    pub sound_key: String,
+    /// Звук видео: свой сохранённый или выведенный из ключа.
+    pub sound_recipe: SoundRecipe,
     pub sound_name: String,
 }
 
@@ -154,8 +154,18 @@ pub fn feed(db: &Db, settings: &Settings, limit: u32) -> Result<Vec<FeedEntry>, 
             let composition = Composition::parse(&video.params_json)?;
             let base = taste_weight(settings, composition.theme()).max(0.02);
             let score = base * (0.6 + jitter(&video.video_key) * 0.8);
-            let sound = child_key(&Key::from_hex(&video.video_key).ok()?, b"sound");
-            let sound_name = text::sound_name(&sound, settings.english_chance);
+            let derived = child_key(&Key::from_hex(&video.video_key).ok()?, b"sound");
+            let (sound_recipe, sound_name) = match (&video.sound_recipe, &video.sound_name) {
+                (Some(json), Some(name)) => (
+                    serde_json::from_str::<SoundRecipe>(json)
+                        .unwrap_or_else(|_| SoundRecipe::from_key(&derived)),
+                    name.clone(),
+                ),
+                _ => (
+                    SoundRecipe::from_key(&derived),
+                    text::sound_name(&derived, settings.english_chance),
+                ),
+            };
             Some((
                 score,
                 FeedEntry {
@@ -165,7 +175,7 @@ pub fn feed(db: &Db, settings: &Settings, limit: u32) -> Result<Vec<FeedEntry>, 
                     author_key: author.author_key.unwrap_or_default(),
                     composition,
                     caption: video.caption,
-                    sound_key: sound.to_hex(),
+                    sound_recipe,
                     sound_name,
                 },
             ))
@@ -244,6 +254,31 @@ mod tests {
             comments,
             "комменты продублировались"
         );
+    }
+
+    #[test]
+    fn stored_sound_wins_over_derived() {
+        let db = test_db();
+        let seed = WorldSeed::from_phrase("звук редактора");
+        let settings = Settings::default();
+        materialize(&db, &seed, &settings).expect("мир");
+        let (video, author) = db.feed_videos(1).expect("видео").remove(0);
+
+        let mut recipe = SoundRecipe::from_key(&seed.key());
+        recipe.tempo_bpm = 77.0;
+        let json = serde_json::to_string(&recipe).expect("json");
+        let sound_id = db
+            .ensure_sound(author.id, "editor-sound", &json, "мой звук", 0)
+            .expect("звук");
+        db.attach_sound(video.id, sound_id).expect("прикрепление");
+
+        let entries = feed(&db, &settings, 500).expect("лента");
+        let entry = entries
+            .iter()
+            .find(|entry| entry.video_id == video.id)
+            .expect("видео в ленте");
+        assert!((entry.sound_recipe.tempo_bpm - 77.0).abs() < 1e-3);
+        assert_eq!(entry.sound_name, "мой звук");
     }
 
     #[test]

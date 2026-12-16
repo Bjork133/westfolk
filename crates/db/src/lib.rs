@@ -212,6 +212,9 @@ pub struct VideoRow {
     pub params_json: String,
     pub caption: String,
     pub created_at: i64,
+    /// Рецепт своего звука и его имя, если звук сохранён отдельной сущностью.
+    pub sound_recipe: Option<String>,
+    pub sound_name: Option<String>,
 }
 
 /// Данные для записи нового видео.
@@ -287,8 +290,10 @@ impl Db {
     pub fn feed_videos(&self, limit: u32) -> Result<Vec<(VideoRow, AuthorRow)>> {
         let mut statement = self.conn.prepare_cached(
             "SELECT v.id, v.author_id, v.video_key, v.theme, v.duration_ms, v.params, v.caption,
-                    v.created_at, a.id, a.author_key, a.name
-             FROM videos v JOIN authors a ON a.id = v.author_id
+                    v.created_at, s.recipe, s.name, a.id, a.author_key, a.name
+             FROM videos v
+             JOIN authors a ON a.id = v.author_id
+             LEFT JOIN sounds s ON s.id = v.sound_id
              WHERE v.content_type != 'sound'
              ORDER BY v.created_at DESC, v.id ASC
              LIMIT ?1",
@@ -304,11 +309,13 @@ impl Db {
                     params_json: row.get(5)?,
                     caption: row.get(6)?,
                     created_at: row.get(7)?,
+                    sound_recipe: row.get(8)?,
+                    sound_name: row.get(9)?,
                 },
                 AuthorRow {
-                    id: row.get(8)?,
-                    author_key: row.get(9)?,
-                    name: row.get(10)?,
+                    id: row.get(10)?,
+                    author_key: row.get(11)?,
+                    name: row.get(12)?,
                 },
             ))
         })?;
@@ -632,6 +639,8 @@ impl Db {
                 params_json: row.get(5)?,
                 caption: row.get(6)?,
                 created_at: row.get(7)?,
+                sound_recipe: row.get(8)?,
+                sound_name: row.get(9)?,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
@@ -640,9 +649,11 @@ impl Db {
 
     pub fn author_videos(&self, author_id: i64, limit: u32) -> Result<Vec<VideoRow>> {
         self.video_rows(
-            "SELECT id, author_id, video_key, theme, duration_ms, params, caption, created_at
-             FROM videos WHERE author_id = ?1
-             ORDER BY created_at DESC, id DESC LIMIT ?2",
+            "SELECT v.id, v.author_id, v.video_key, v.theme, v.duration_ms, v.params, v.caption,
+                    v.created_at, s.recipe, s.name
+             FROM videos v LEFT JOIN sounds s ON s.id = v.sound_id
+             WHERE v.author_id = ?1
+             ORDER BY v.created_at DESC, v.id DESC LIMIT ?2",
             rusqlite::params![author_id, limit],
         )
     }
@@ -650,8 +661,9 @@ impl Db {
     pub fn saved_videos(&self, limit: u32) -> Result<Vec<VideoRow>> {
         self.video_rows(
             "SELECT v.id, v.author_id, v.video_key, v.theme, v.duration_ms, v.params, v.caption,
-                    v.created_at
+                    v.created_at, snd.recipe, snd.name
              FROM saved s JOIN videos v ON v.id = s.video_id
+             LEFT JOIN sounds snd ON snd.id = v.sound_id
              ORDER BY s.at DESC LIMIT ?1",
             [limit],
         )
@@ -660,8 +672,9 @@ impl Db {
     pub fn liked_videos(&self, actor_id: i64, limit: u32) -> Result<Vec<VideoRow>> {
         self.video_rows(
             "SELECT v.id, v.author_id, v.video_key, v.theme, v.duration_ms, v.params, v.caption,
-                    v.created_at
+                    v.created_at, s.recipe, s.name
              FROM likes l JOIN videos v ON v.id = l.video_id
+             LEFT JOIN sounds s ON s.id = v.sound_id
              WHERE l.actor_id = ?1
              ORDER BY l.created_at DESC LIMIT ?2",
             rusqlite::params![actor_id, limit],
@@ -704,10 +717,11 @@ impl Db {
     pub fn search_videos(&self, query: &str, limit: u32) -> Result<Vec<VideoRow>> {
         let pattern = format!("%{}%", query.trim());
         self.video_rows(
-            "SELECT id, author_id, video_key, theme, duration_ms, params, caption, created_at
-             FROM videos
-             WHERE caption LIKE ?1 COLLATE NOCASE
-             ORDER BY created_at DESC LIMIT ?2",
+            "SELECT v.id, v.author_id, v.video_key, v.theme, v.duration_ms, v.params, v.caption,
+                    v.created_at, s.recipe, s.name
+             FROM videos v LEFT JOIN sounds s ON s.id = v.sound_id
+             WHERE v.caption LIKE ?1 COLLATE NOCASE
+             ORDER BY v.created_at DESC LIMIT ?2",
             rusqlite::params![pattern, limit],
         )
     }
@@ -773,6 +787,40 @@ impl Db {
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(DbError::from)
+    }
+}
+
+impl Db {
+    /// Создаёт звук по ключу, если его ещё нет, и возвращает id.
+    pub fn ensure_sound(
+        &self,
+        author_id: i64,
+        sound_key: &str,
+        recipe_json: &str,
+        name: &str,
+        created_at: i64,
+    ) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO sounds(sound_key, author_id, recipe, name, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(sound_key) DO NOTHING",
+            rusqlite::params![sound_key, author_id, recipe_json, name, created_at],
+        )?;
+        self.conn
+            .query_row(
+                "SELECT id FROM sounds WHERE sound_key = ?1",
+                [sound_key],
+                |row| row.get(0),
+            )
+            .map_err(DbError::from)
+    }
+
+    pub fn attach_sound(&self, video_id: i64, sound_id: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE videos SET sound_id = ?2 WHERE id = ?1",
+            rusqlite::params![video_id, sound_id],
+        )?;
+        Ok(())
     }
 }
 
@@ -1225,5 +1273,44 @@ mod inbox_tests {
             rows.iter().any(|row| row.body.as_deref() == Some("круто")),
             "текст коммента не попал во входящие"
         );
+    }
+}
+
+#[cfg(test)]
+mod sound_tests {
+    use super::*;
+
+    #[test]
+    fn sound_is_attached_and_returned_with_video() {
+        let db = Db::open_in_memory().expect("база");
+        let author = db
+            .ensure_author("sound-key", "ник", "feed", 0)
+            .expect("автор");
+        let video = db
+            .ensure_video(&NewVideo {
+                author_id: author,
+                video_key: "sound-video",
+                period_index: 0,
+                slot: 0,
+                content_type: "video",
+                theme: "noise",
+                duration_ms: 15_000,
+                params_json: "{}",
+                caption: "подпись",
+                source: "user",
+                created_at: 0,
+            })
+            .expect("видео");
+
+        let recipe = r#"{"root_hz":110.0,"scale":1,"tempo_bpm":120.0,"waveform":2,"brightness":0.5,"noise":0.2,"pad":0.3,"arp":1}"#;
+        let sound = db
+            .ensure_sound(author, "sound-entity", recipe, "имя звука", 0)
+            .expect("звук");
+        db.attach_sound(video, sound).expect("прикрепление");
+
+        let rows = db.feed_videos(10).expect("видео");
+        let row = &rows[0].0;
+        assert_eq!(row.sound_recipe.as_deref(), Some(recipe));
+        assert_eq!(row.sound_name.as_deref(), Some("имя звука"));
     }
 }

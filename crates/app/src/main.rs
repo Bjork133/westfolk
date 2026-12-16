@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 use eframe::wgpu;
-use westfolk_core::{Composition, Key, Settings, SoundRecipe, Theme, VideoParams, WorldSeed, text};
+use westfolk_core::{Composition, Settings, SoundRecipe, Theme, VideoParams, WorldSeed, text};
 use westfolk_db::{Db, InteractionState, NewVideo, NotificationKind, World, default_db_path};
 use westfolk_gfx::FrameOptions;
 use westfolk_sim::feed::{FeedEntry, engage, materialize};
@@ -390,30 +390,28 @@ impl Westfolk {
 
     /// Включает звук текущего видео, если он ещё не играет.
     fn ensure_sound(&mut self, entry: &FeedEntry) {
-        if self.current_sound.as_deref() == Some(entry.sound_key.as_str()) {
+        let key = serde_json::to_string(&entry.sound_recipe).unwrap_or_default();
+        if self.current_sound.as_deref() == Some(key.as_str()) {
             return;
         }
-        let buffer = self.sound_buffer(&entry.sound_key);
+        let buffer = self.sound_buffer(&entry.sound_recipe);
         if let Some(audio) = &self.audio {
             audio.set_volume(self.settings.volume);
             audio.play(buffer);
         }
-        self.current_sound = Some(entry.sound_key.clone());
+        self.current_sound = Some(key);
     }
 
-    fn sound_buffer(&mut self, hex: &str) -> Arc<Vec<f32>> {
-        if let Some(buffer) = self.sound_cache.get(hex) {
+    fn sound_buffer(&mut self, recipe: &SoundRecipe) -> Arc<Vec<f32>> {
+        let key = serde_json::to_string(recipe).unwrap_or_default();
+        if let Some(buffer) = self.sound_cache.get(&key) {
             return Arc::clone(buffer);
         }
-        let Ok(key) = Key::from_hex(hex) else {
-            return Arc::new(Vec::new());
-        };
-        let recipe = SoundRecipe::from_key(&key);
-        let buffer = Arc::new(westfolk_snd::render(&recipe, westfolk_snd::SAMPLE_RATE));
+        let buffer = Arc::new(westfolk_snd::render(recipe, westfolk_snd::SAMPLE_RATE));
         if self.sound_cache.len() >= 8 {
             self.sound_cache.clear();
         }
-        self.sound_cache.insert(hex.to_owned(), Arc::clone(&buffer));
+        self.sound_cache.insert(key, Arc::clone(&buffer));
         buffer
     }
 
@@ -441,6 +439,7 @@ impl Westfolk {
             layers: editor.layers.clone(),
         }
         .sanitized();
+        let sound = editor.sound;
         let params = *composition.base();
         let key = WorldSeed::random().key();
         let key_hex = key.to_hex();
@@ -472,6 +471,28 @@ impl Westfolk {
                 return;
             }
         };
+
+        let sound_key = WorldSeed::random().key();
+        let sound_name = text::sound_name(&sound_key, self.settings.english_chance);
+        match serde_json::to_string(&sound) {
+            Ok(recipe_json) => {
+                match self.db.ensure_sound(
+                    self.user_id,
+                    &sound_key.to_hex(),
+                    &recipe_json,
+                    &sound_name,
+                    now_unix(),
+                ) {
+                    Ok(sound_id) => {
+                        if let Err(err) = self.db.attach_sound(video_id, sound_id) {
+                            eprintln!("westfolk: звук не прикрепился: {err}");
+                        }
+                    }
+                    Err(err) => eprintln!("westfolk: звук не сохранился: {err}"),
+                }
+            }
+            Err(err) => eprintln!("westfolk: рецепт звука не сериализуется: {err}"),
+        }
 
         if let Err(err) = engage(&self.db, &self.settings, video_id, &key) {
             eprintln!("westfolk: реакции на видео не создались: {err}");
@@ -762,11 +783,20 @@ impl eframe::App for Westfolk {
             _ => {}
         }
 
-        if matches!(
-            outcome.editor,
-            Some(westfolk_ui::screens::editor::EditorAction::Publish)
-        ) {
-            self.publish();
+        match outcome.editor {
+            Some(westfolk_ui::screens::editor::EditorAction::Publish) => self.publish(),
+            Some(westfolk_ui::screens::editor::EditorAction::PreviewSound) => {
+                if let Some(editor) = self.editor.as_ref() {
+                    let recipe = editor.sound;
+                    let buffer = self.sound_buffer(&recipe);
+                    if let Some(audio) = &self.audio {
+                        audio.set_volume(self.settings.volume);
+                        audio.play(buffer);
+                    }
+                    self.current_sound = None;
+                }
+            }
+            None => {}
         }
 
         match outcome.search {

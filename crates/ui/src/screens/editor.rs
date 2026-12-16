@@ -3,7 +3,7 @@
 //! Таймлайн и собственный звук — следующий шаг.
 
 use egui::{Color32, Rect, RichText, Sense, Ui, vec2};
-use westfolk_core::{Layer, MAX_LAYERS, VideoParams};
+use westfolk_core::{Layer, MAX_LAYERS, SoundRecipe, VideoParams, WorldSeed};
 
 use crate::i18n::{Lang, Text, theme_text, tr};
 use crate::screens::FeedFrame;
@@ -12,6 +12,7 @@ use crate::theme::{self, Theme as UiTheme};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum EditorAction {
     Publish,
+    PreviewSound,
 }
 
 /// Состояние редактора: слои и выбранный слой.
@@ -19,13 +20,16 @@ pub enum EditorAction {
 pub struct EditorState {
     pub layers: Vec<Layer>,
     pub selected: usize,
+    pub sound: SoundRecipe,
 }
 
 impl EditorState {
     pub fn from_params(params: VideoParams) -> Self {
+        let sound = SoundRecipe::from_key(&WorldSeed::random().key());
         Self {
             layers: vec![Layer::new(params, 1.0)],
             selected: 0,
+            sound,
         }
     }
 
@@ -156,6 +160,75 @@ pub fn show(
             state.layers.remove(index);
             state.selected = state.selected.min(state.layers.len().saturating_sub(1));
         }
+
+        ui.add_space(12.0);
+        ui.label(
+            RichText::new(tr(lang, Text::Sound))
+                .size(theme::FONT_BODY)
+                .color(theme.text),
+        );
+        slider(
+            ui,
+            theme,
+            lang,
+            Text::Root,
+            &mut state.sound.root_hz,
+            55.0..=180.0,
+        );
+        slider(
+            ui,
+            theme,
+            lang,
+            Text::Tempo,
+            &mut state.sound.tempo_bpm,
+            64.0..=148.0,
+        );
+        slider(
+            ui,
+            theme,
+            lang,
+            Text::Brightness,
+            &mut state.sound.brightness,
+            0.0..=1.0,
+        );
+        slider(
+            ui,
+            theme,
+            lang,
+            Text::NoiseLevel,
+            &mut state.sound.noise,
+            0.0..=1.0,
+        );
+        slider(ui, theme, lang, Text::Pad, &mut state.sound.pad, 0.0..=1.0);
+
+        let mut waveform = state.sound.waveform as u32;
+        if value_row(ui, theme, lang, Text::Waveform, |ui| {
+            ui.add(egui::DragValue::new(&mut waveform).range(0..=3))
+                .changed()
+        }) {
+            state.sound.waveform = waveform as u8;
+        }
+        let mut arp = state.sound.arp as u32;
+        if value_row(ui, theme, lang, Text::Arp, |ui| {
+            ui.add(egui::DragValue::new(&mut arp).range(0..=3))
+                .changed()
+        }) {
+            state.sound.arp = arp as u8;
+        }
+
+        ui.add_space(6.0);
+        ui.vertical_centered(|ui| {
+            let listen = egui::Button::new(
+                RichText::new(tr(lang, Text::Listen))
+                    .size(theme::FONT_SMALL)
+                    .color(theme.text),
+            )
+            .fill(theme.surface)
+            .corner_radius(theme::RADIUS_PILL);
+            if ui.add(listen).clicked() {
+                action = Some(EditorAction::PreviewSound);
+            }
+        });
 
         ui.add_space(14.0);
         ui.vertical_centered(|ui| {
