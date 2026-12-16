@@ -1,5 +1,6 @@
 //! Экраны приложения: лента и настройки.
 
+pub mod editor;
 pub mod feed;
 pub mod profile;
 pub mod settings;

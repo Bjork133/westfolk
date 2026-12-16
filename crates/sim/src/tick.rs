@@ -7,7 +7,7 @@
 use westfolk_core::{Key, Rng, Settings, VideoParams, child_key, text, video_key};
 use westfolk_db::{Db, DbError, NewVideo};
 
-use crate::feed::{content_type_name, seed_engagement};
+use crate::feed::seed_engagement;
 
 /// Сколько публикаций догоняем за один тик: защита от мира, прожитого год.
 const MAX_CATCHUP_PERIODS: u32 = 64;
@@ -73,7 +73,7 @@ pub fn tick(db: &Db, settings: &Settings, epoch: i64, now: i64) -> Result<TickRe
                     video_key: &key_hex,
                     period_index: next as u64,
                     slot: 0,
-                    content_type: content_type_name(params.content_type),
+                    content_type: params.content_type.as_str(),
                     theme: params.theme.as_str(),
                     duration_ms: params.duration_ms,
                     params_json: &params_json,

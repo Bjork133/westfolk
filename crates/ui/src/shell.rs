@@ -4,11 +4,12 @@
 //! egui: так держится сетка TikTok без «родных» рамок и отступов.
 
 use egui::{Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
-use westfolk_core::Settings;
+use westfolk_core::{Settings, VideoParams};
 
 use crate::i18n::{self, Lang, Text, tr};
 use crate::icons::Icons;
 use crate::screens;
+use crate::screens::editor::{self, EditorAction};
 use crate::screens::profile::{ProfileAction, ProfileView};
 use crate::screens::{CommentsSheet, FeedFrame, FeedResponse};
 use crate::theme::{self, Theme};
@@ -34,6 +35,7 @@ pub enum Screen {
     Feed,
     Settings,
     Profile,
+    Editor,
 }
 
 pub struct Shell {
@@ -65,6 +67,7 @@ pub struct Outcome {
     pub feed: FeedResponse,
     pub nav_clicked: Option<Nav>,
     pub profile: Option<ProfileAction>,
+    pub editor: Option<EditorAction>,
 }
 
 /// Всё, что приложение передаёт в кадр: данные мира и состояние оверлеев.
@@ -76,6 +79,8 @@ pub struct View<'a> {
     pub sheet: Option<&'a mut CommentsSheet>,
     pub profile: Option<&'a ProfileView>,
     pub icons: Option<&'a Icons>,
+    pub editor: Option<&'a mut VideoParams>,
+    pub editor_frame: Option<FeedFrame>,
 }
 
 /// Рисует кадр и возвращает то, на что приложению нужно отреагировать.
@@ -88,6 +93,8 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
         sheet,
         profile,
         icons,
+        editor,
+        editor_frame,
     } = view;
     let theme = theme::DARK;
     let lang = i18n::resolve(settings.lang);
@@ -95,6 +102,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
     let mut feed = FeedResponse::default();
     let mut nav_clicked = None;
     let mut profile_action = None;
+    let mut editor_action = None;
 
     egui::Panel::top("westfolk_tabs")
         .exact_size(theme::TAB_BAR_HEIGHT)
@@ -104,9 +112,10 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
             Screen::Feed => feed_top(ui, &theme, shell, lang),
             Screen::Settings => settings_top(ui, &theme, shell, lang),
             Screen::Profile => profile_top(ui, &theme, shell, lang),
+            Screen::Editor => editor_top(ui, &theme, shell, lang),
         });
 
-    if shell.screen != Screen::Settings {
+    if matches!(shell.screen, Screen::Feed | Screen::Profile) {
         egui::Panel::bottom("westfolk_nav")
             .exact_size(theme::NAV_BAR_HEIGHT)
             .show_separator_line(false)
@@ -124,6 +133,11 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
                 profile_action = screens::profile::show(ui, &theme, lang, view);
             }
         }
+        Screen::Editor => {
+            if let Some(params) = editor {
+                editor_action = editor::show(ui, &theme, lang, params, editor_frame);
+            }
+        }
     });
 
     Outcome {
@@ -131,6 +145,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
         feed,
         nav_clicked,
         profile: profile_action,
+        editor: editor_action,
     }
 }
 
@@ -217,6 +232,27 @@ fn feed_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
     if widgets::menu_button(ui, menu_rect, theme).clicked() {
         shell.screen = Screen::Settings;
     }
+}
+
+fn editor_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), theme::TAB_BAR_HEIGHT),
+        Sense::hover(),
+    );
+
+    let back_rect =
+        Rect::from_center_size(pos2(rect.min.x + 22.0, rect.center().y), vec2(28.0, 28.0));
+    if widgets::back_button(ui, back_rect, theme).clicked() {
+        shell.screen = Screen::Feed;
+    }
+
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        tr(lang, Text::Create),
+        theme::Theme::bold(theme::FONT_TAB),
+        theme.text,
+    );
 }
 
 fn profile_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {

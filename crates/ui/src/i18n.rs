@@ -98,6 +98,26 @@ pub enum Text {
     Saved,
     NoVideos,
     EnglishChance,
+    Hue,
+    Spread,
+    Saturation,
+    Lightness,
+    Duration,
+    Scale,
+    Warp,
+    Speed,
+    Contrast,
+    Octaves,
+    Symmetry,
+    Rings,
+    Weight,
+    Glow,
+    Zoom,
+    CenterX,
+    CenterY,
+    Iterations,
+    Shapes,
+    Publish,
 }
 
 /// Подпись темы генератора.
@@ -285,6 +305,86 @@ pub fn tr(lang: Lang, key: Text) -> &'static str {
         Text::EnglishChance => match lang {
             Lang::Ru => "Шанс английского, %",
             Lang::En => "English chance, %",
+        },
+        Text::Hue => match lang {
+            Lang::Ru => "Тон",
+            Lang::En => "Hue",
+        },
+        Text::Spread => match lang {
+            Lang::Ru => "Разброс тона",
+            Lang::En => "Hue spread",
+        },
+        Text::Saturation => match lang {
+            Lang::Ru => "Насыщенность",
+            Lang::En => "Saturation",
+        },
+        Text::Lightness => match lang {
+            Lang::Ru => "Светлота",
+            Lang::En => "Lightness",
+        },
+        Text::Duration => match lang {
+            Lang::Ru => "Длительность, с",
+            Lang::En => "Duration, s",
+        },
+        Text::Scale => match lang {
+            Lang::Ru => "Масштаб",
+            Lang::En => "Scale",
+        },
+        Text::Warp => match lang {
+            Lang::Ru => "Искажение",
+            Lang::En => "Warp",
+        },
+        Text::Speed => match lang {
+            Lang::Ru => "Скорость",
+            Lang::En => "Speed",
+        },
+        Text::Contrast => match lang {
+            Lang::Ru => "Контраст",
+            Lang::En => "Contrast",
+        },
+        Text::Octaves => match lang {
+            Lang::Ru => "Октавы",
+            Lang::En => "Octaves",
+        },
+        Text::Symmetry => match lang {
+            Lang::Ru => "Симметрия",
+            Lang::En => "Symmetry",
+        },
+        Text::Rings => match lang {
+            Lang::Ru => "Кольца",
+            Lang::En => "Rings",
+        },
+        Text::Weight => match lang {
+            Lang::Ru => "Толщина линий",
+            Lang::En => "Line weight",
+        },
+        Text::Glow => match lang {
+            Lang::Ru => "Свечение",
+            Lang::En => "Glow",
+        },
+        Text::Zoom => match lang {
+            Lang::Ru => "Зум",
+            Lang::En => "Zoom",
+        },
+        Text::CenterX => match lang {
+            Lang::Ru => "Центр по X",
+            Lang::En => "Center X",
+        },
+        Text::CenterY => match lang {
+            Lang::Ru => "Центр по Y",
+            Lang::En => "Center Y",
+        },
+        Text::Iterations => match lang {
+            Lang::Ru => "Итерации",
+            Lang::En => "Iterations",
+        },
+        Text::Shapes => match lang {
+            Lang::Ru => "Фигуры",
+            Lang::En => "Shapes",
+        },
+        Text::Publish => match lang {
+            Lang::Ru => "Опубликовать",
+            Lang::En => "Publish",
         },
     }
 }

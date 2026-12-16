@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use eframe::egui;
 use eframe::wgpu;
-use westfolk_core::{Key, Settings, SoundRecipe, VideoParams, WorldSeed};
-use westfolk_db::{Db, InteractionState, World, default_db_path};
+use westfolk_core::{Key, Settings, SoundRecipe, VideoParams, WorldSeed, text};
+use westfolk_db::{Db, InteractionState, NewVideo, World, default_db_path};
 use westfolk_gfx::FrameOptions;
-use westfolk_sim::feed::{FeedEntry, materialize};
+use westfolk_sim::feed::{FeedEntry, engage, materialize};
 use westfolk_ui::Icons;
 use westfolk_ui::screens::profile::{ProfileAction, ProfileTile, ProfileView};
 use westfolk_ui::screens::{CommentView, CommentsOutcome, CommentsSheet, FeedAction, FeedFrame};
@@ -156,6 +156,8 @@ struct Westfolk {
     profile: Option<ProfileView>,
     profile_author: i64,
     icons: Icons,
+    editor: Option<VideoParams>,
+    editor_started: f64,
 }
 
 impl Westfolk {
@@ -195,7 +197,7 @@ impl Westfolk {
             eprintln!("westfolk: мир не продвигается: {err}");
         }
 
-        let entries = westfolk_sim::feed::feed(&db, &settings, 60).unwrap_or_else(|err| {
+        let entries = westfolk_sim::feed::feed(&db, &settings, 500).unwrap_or_else(|err| {
             eprintln!("westfolk: лента не собирается: {err}");
             Vec::new()
         });
@@ -234,6 +236,8 @@ impl Westfolk {
             profile: None,
             profile_author: 0,
             icons,
+            editor: None,
+            editor_started: 0.0,
         }
     }
 
@@ -243,12 +247,7 @@ impl Westfolk {
             return;
         };
         let is_user = author_id == self.user_id;
-        let rows = if is_user {
-            self.db.saved_videos(60)
-        } else {
-            self.db.author_videos(author_id, 60)
-        }
-        .unwrap_or_default();
+        let rows = self.db.author_videos(author_id, 60).unwrap_or_default();
 
         let tiles = rows
             .iter()
@@ -316,7 +315,7 @@ impl Westfolk {
 
     fn reload_feed(&mut self) {
         let current_id = self.feed.current().map(|entry| entry.video_id);
-        match westfolk_sim::feed::feed(&self.db, &self.settings, 60) {
+        match westfolk_sim::feed::feed(&self.db, &self.settings, 500) {
             Ok(entries) => {
                 self.feed.index = current_id
                     .and_then(|id| entries.iter().position(|entry| entry.video_id == id))
@@ -327,6 +326,59 @@ impl Westfolk {
             }
             Err(err) => eprintln!("westfolk: лента не пересобирается: {err}"),
         }
+    }
+
+    /// Публикует видео из редактора от имени пользователя.
+    fn publish(&mut self) {
+        let Some(params) = self.editor else {
+            return;
+        };
+        let key = WorldSeed::random().key();
+        let key_hex = key.to_hex();
+        let caption = text::caption(&key, self.settings.english_chance);
+        let params_json = match serde_json::to_string(&params) {
+            Ok(json) => json,
+            Err(err) => {
+                eprintln!("westfolk: параметры не сериализуются: {err}");
+                return;
+            }
+        };
+
+        let video_id = match self.db.ensure_video(&NewVideo {
+            author_id: self.user_id,
+            video_key: &key_hex,
+            period_index: 0,
+            slot: 0,
+            content_type: params.content_type.as_str(),
+            theme: params.theme.as_str(),
+            duration_ms: params.duration_ms,
+            params_json: &params_json,
+            caption: &caption,
+            source: "user",
+            created_at: now_unix(),
+        }) {
+            Ok(id) => id,
+            Err(err) => {
+                eprintln!("westfolk: видео не опубликовалось: {err}");
+                return;
+            }
+        };
+
+        if let Err(err) = engage(&self.db, &self.settings, video_id, &key) {
+            eprintln!("westfolk: реакции на видео не создались: {err}");
+        }
+
+        self.reload_feed();
+        if let Some(index) = self
+            .feed
+            .entries
+            .iter()
+            .position(|entry| entry.video_id == video_id)
+        {
+            self.feed.index = index;
+            self.feed.started = 0.0;
+        }
+        self.shell.screen = Screen::Feed;
     }
 
     /// Продвигает мир по времени и подтягивает новые видео в ленту.
@@ -452,53 +504,89 @@ impl eframe::App for Westfolk {
             .map(|entry| self.interactions_for(entry))
             .unwrap_or_default();
         let mut feed_frame = None;
+        let mut editor_frame = None;
 
-        if let (Some(render_state), Some(entry)) = (frame.wgpu_render_state(), entry.as_ref()) {
-            self.ensure_sound(entry);
-
-            if self.last_viewed != Some(entry.video_id) {
-                if let Err(err) = self.db.record_view(entry.video_id, 0) {
-                    eprintln!("westfolk: просмотр не записался: {err}");
-                }
-                self.last_viewed = Some(entry.video_id);
-            }
-
+        if let Some(render_state) = frame.wgpu_render_state() {
             if self.video.is_none() {
                 self.video = Some(VideoView::new(render_state));
             }
 
-            if let Some(video) = self.video.as_ref() {
-                let duration = (entry.params.duration_ms as f32 / 1000.0).max(0.1);
-                let elapsed = (now - self.feed.started).max(0.0) as f32;
-                let time = elapsed % duration;
+            if self.shell.screen == Screen::Editor {
+                if self.editor_started == 0.0 {
+                    self.editor_started = now;
+                }
+                if let (Some(video), Some(params)) = (self.video.as_ref(), self.editor.as_ref()) {
+                    let duration = (params.duration_ms as f32 / 1000.0).max(0.1);
+                    let time = ((now - self.editor_started).max(0.0) as f32) % duration;
+                    video.render(
+                        render_state,
+                        params,
+                        FrameOptions {
+                            time,
+                            smoothness: self.settings.smoothness,
+                        },
+                    );
+                    editor_frame = Some(FeedFrame {
+                        texture: video.texture_id,
+                        theme: params.theme,
+                        duration_ms: params.duration_ms,
+                        author: "я".to_owned(),
+                        caption: String::new(),
+                        likes: 0,
+                        comments: 0,
+                        liked: false,
+                        saved: false,
+                        following: false,
+                        progress: time / duration,
+                        sound_name: String::new(),
+                        disc_angle: now as f32 * 1.6,
+                        avatar: [120, 120, 120],
+                    });
+                }
+                ui.ctx().request_repaint();
+            } else if let Some(entry) = entry.as_ref() {
+                self.ensure_sound(entry);
 
-                video.render(
-                    render_state,
-                    &entry.params,
-                    FrameOptions {
-                        time,
-                        smoothness: self.settings.smoothness,
-                    },
-                );
+                if self.last_viewed != Some(entry.video_id) {
+                    if let Err(err) = self.db.record_view(entry.video_id, 0) {
+                        eprintln!("westfolk: просмотр не записался: {err}");
+                    }
+                    self.last_viewed = Some(entry.video_id);
+                }
 
-                feed_frame = Some(FeedFrame {
-                    texture: video.texture_id,
-                    theme: entry.params.theme,
-                    duration_ms: entry.params.duration_ms,
-                    author: entry.author_name.clone(),
-                    caption: entry.caption.clone(),
-                    likes: state.likes,
-                    comments: state.comments,
-                    liked: state.liked,
-                    saved: state.saved,
-                    following: state.following,
-                    progress: time / duration,
-                    sound_name: entry.sound_name.clone(),
-                    disc_angle: now as f32 * 1.6,
-                    avatar: avatar_color(&entry.author_key),
-                });
+                if let Some(video) = self.video.as_ref() {
+                    let duration = (entry.params.duration_ms as f32 / 1000.0).max(0.1);
+                    let elapsed = (now - self.feed.started).max(0.0) as f32;
+                    let time = elapsed % duration;
+
+                    video.render(
+                        render_state,
+                        &entry.params,
+                        FrameOptions {
+                            time,
+                            smoothness: self.settings.smoothness,
+                        },
+                    );
+
+                    feed_frame = Some(FeedFrame {
+                        texture: video.texture_id,
+                        theme: entry.params.theme,
+                        duration_ms: entry.params.duration_ms,
+                        author: entry.author_name.clone(),
+                        caption: entry.caption.clone(),
+                        likes: state.likes,
+                        comments: state.comments,
+                        liked: state.liked,
+                        saved: state.saved,
+                        following: state.following,
+                        progress: time / duration,
+                        sound_name: entry.sound_name.clone(),
+                        disc_angle: now as f32 * 1.6,
+                        avatar: avatar_color(&entry.author_key),
+                    });
+                }
+                ui.ctx().request_repaint();
             }
-            ui.ctx().request_repaint();
         }
 
         let outcome = shell::show(
@@ -512,6 +600,8 @@ impl eframe::App for Westfolk {
                 sheet: self.sheet.as_mut(),
                 profile: self.profile.as_ref(),
                 icons: Some(&self.icons),
+                editor: self.editor.as_mut(),
+                editor_frame,
             },
         );
 
@@ -542,7 +632,20 @@ impl eframe::App for Westfolk {
         match outcome.nav_clicked {
             Some(Nav::Profile) => self.open_profile(self.user_id),
             Some(Nav::Home) => self.shell.screen = Screen::Feed,
+            Some(Nav::Create) => {
+                let key = WorldSeed::random().key();
+                self.editor = Some(VideoParams::from_key(&key));
+                self.editor_started = 0.0;
+                self.shell.screen = Screen::Editor;
+            }
             _ => {}
+        }
+
+        if matches!(
+            outcome.editor,
+            Some(westfolk_ui::screens::editor::EditorAction::Publish)
+        ) {
+            self.publish();
         }
 
         match outcome.feed.comments {

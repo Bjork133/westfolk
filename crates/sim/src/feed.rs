@@ -6,8 +6,7 @@
 
 use westfolk_core::text;
 use westfolk_core::{
-    ContentType, Key, Rng, Settings, Theme, VideoParams, WorldSeed, author_key, child_key,
-    video_key,
+    Key, Rng, Settings, Theme, VideoParams, WorldSeed, author_key, child_key, video_key,
 };
 use westfolk_db::{Db, DbError, NewVideo};
 
@@ -28,14 +27,6 @@ pub struct FeedEntry {
     /// Ключ звука этого видео (hex) и его вавилонское имя.
     pub sound_key: String,
     pub sound_name: String,
-}
-
-pub(crate) fn content_type_name(content_type: ContentType) -> &'static str {
-    match content_type {
-        ContentType::Photo => "photo",
-        ContentType::Video => "video",
-        ContentType::Collage => "collage",
-    }
 }
 
 fn now_unix() -> i64 {
@@ -69,7 +60,7 @@ pub fn materialize(db: &Db, seed: &WorldSeed, settings: &Settings) -> Result<(),
                 video_key: &key.to_hex(),
                 period_index: 0,
                 slot,
-                content_type: content_type_name(params.content_type),
+                content_type: params.content_type.as_str(),
                 theme: params.theme.as_str(),
                 duration_ms: params.duration_ms,
                 params_json: &params_json,
@@ -81,6 +72,17 @@ pub fn materialize(db: &Db, seed: &WorldSeed, settings: &Settings) -> Result<(),
         }
     }
     Ok(())
+}
+
+/// Реакции авторов на видео пользователя: тот же стартовый набор, что у
+/// остальных видео, но вызывается из приложения после публикации.
+pub fn engage(db: &Db, settings: &Settings, video_id: i64, video_key: &Key) -> Result<(), DbError> {
+    let authors = db.authors_with_keys()?;
+    let pairs: Vec<(Key, i64)> = authors
+        .iter()
+        .filter_map(|(id, hex, _)| Key::from_hex(hex).ok().map(|key| (key, *id)))
+        .collect();
+    seed_engagement(db, video_key, video_id, &pairs, settings)
 }
 
 /// Начальные лайки и комменты авторов. Идемпотентно: если у видео уже есть
@@ -241,6 +243,46 @@ mod tests {
             comments,
             "комменты продублировались"
         );
+    }
+
+    #[test]
+    fn user_video_lands_in_feed_with_reactions() {
+        let db = test_db();
+        let seed = WorldSeed::from_phrase("редактор");
+        let settings = Settings::default();
+        materialize(&db, &seed, &settings).expect("мир");
+        let user = db.ensure_user("я", 0).expect("пользователь");
+
+        let key = WorldSeed::random().key();
+        let params = VideoParams::from_key(&key);
+        let params_json = serde_json::to_string(&params).expect("json");
+        let video_id = db
+            .ensure_video(&NewVideo {
+                author_id: user,
+                video_key: &key.to_hex(),
+                period_index: 0,
+                slot: 0,
+                content_type: params.content_type.as_str(),
+                theme: params.theme.as_str(),
+                duration_ms: params.duration_ms,
+                params_json: &params_json,
+                caption: "моё видео",
+                source: "user",
+                created_at: 1,
+            })
+            .expect("видео");
+        engage(&db, &settings, video_id, &key).expect("реакции");
+
+        let entries = feed(&db, &settings, 500).expect("лента");
+        assert!(
+            entries.iter().any(|entry| entry.video_id == video_id),
+            "видео пользователя не попало в ленту"
+        );
+        let likes = db
+            .interaction_state(video_id, user, user)
+            .expect("состояние")
+            .likes;
+        assert!(likes >= 2, "авторы не отреагировали: {likes} лайков");
     }
 
     #[test]

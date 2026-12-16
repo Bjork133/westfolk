@@ -17,6 +17,16 @@ pub enum ContentType {
     Collage,
 }
 
+impl ContentType {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Photo => "photo",
+            Self::Video => "video",
+            Self::Collage => "collage",
+        }
+    }
+}
+
 /// Палитра в Oklch: база, разброс по тону, насыщенность, светлота.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Palette {
