@@ -16,6 +16,14 @@ pub const MAX_LAYERS: usize = 3;
 pub struct Layer {
     pub params: VideoParams,
     pub opacity: f32,
+    /// Когда слой появляется и исчезает внутри видео.
+    #[serde(default)]
+    pub start_ms: u32,
+    #[serde(default)]
+    pub end_ms: Option<u32>,
+    /// Длительность плавного появления и исчезновения.
+    #[serde(default)]
+    pub fade_ms: u32,
 }
 
 impl Layer {
@@ -23,7 +31,30 @@ impl Layer {
         Self {
             params,
             opacity: opacity.clamp(0.0, 1.0),
+            start_ms: 0,
+            end_ms: None,
+            fade_ms: 0,
         }
+    }
+
+    pub fn end_at(&self, duration_ms: u32) -> u32 {
+        self.end_ms.unwrap_or(duration_ms).min(duration_ms)
+    }
+
+    /// Прозрачность слоя в момент `time_ms`: окно видимости и плавные края.
+    pub fn opacity_at(&self, time_ms: u32, duration_ms: u32) -> f32 {
+        let end = self.end_at(duration_ms);
+        if time_ms < self.start_ms || time_ms > end {
+            return 0.0;
+        }
+        let mut value = self.opacity.clamp(0.0, 1.0);
+        let fade = self.fade_ms as f32;
+        if fade > 0.0 {
+            let into = (time_ms.saturating_sub(self.start_ms)) as f32 / fade;
+            let out = (end.saturating_sub(time_ms)) as f32 / fade;
+            value *= into.min(out).clamp(0.0, 1.0);
+        }
+        value.clamp(0.0, 1.0)
     }
 }
 
@@ -84,6 +115,11 @@ impl Composition {
         }
         for layer in &mut self.layers {
             layer.opacity = layer.opacity.clamp(0.0, 1.0);
+            if let Some(end) = layer.end_ms {
+                if end <= layer.start_ms {
+                    layer.end_ms = Some(layer.start_ms + 1);
+                }
+            }
         }
         self
     }
@@ -118,6 +154,29 @@ mod tests {
         let parsed = Composition::parse(&json).expect("парсится как один слой");
         assert_eq!(parsed.layers.len(), 1);
         assert_eq!(parsed.base().theme, single.theme);
+    }
+
+    #[test]
+    fn layer_window_and_fades() {
+        let mut layer = Layer::new(params(0), 1.0);
+        layer.start_ms = 1_000;
+        layer.end_ms = Some(5_000);
+        layer.fade_ms = 500;
+
+        assert_eq!(layer.opacity_at(500, 10_000), 0.0);
+        assert!((layer.opacity_at(1_250, 10_000) - 0.5).abs() < 1e-5);
+        assert!((layer.opacity_at(3_000, 10_000) - 1.0).abs() < 1e-5);
+        assert!((layer.opacity_at(4_750, 10_000) - 0.5).abs() < 1e-5);
+        assert_eq!(layer.opacity_at(5_100, 10_000), 0.0);
+    }
+
+    #[test]
+    fn old_compositions_without_timeline_still_parse() {
+        let json = r#"{"layers":[{"params":{"content_type":"video","theme":"noise","duration_ms":15000,"palette":{"base_hue":0.5,"spread":0.1,"saturation":0.5,"lightness":0.5},"noise":{"scale":2.0,"warp":0.2,"speed":0.1,"octaves":3,"contrast":1.0,"seed":7},"geometry":{"symmetry":6,"rings":4.0,"spin":0.3,"weight":0.5,"glow":0.5},"fractals":{"center_x":0.0,"center_y":0.0,"zoom":1.0,"kind":0,"phase":0.0,"iterations":64},"morph":{"shapes":4,"speed":0.3,"warp":0.2,"glow":0.5}},"opacity":1.0}]}"#;
+        let parsed = Composition::parse(json).expect("старая композиция парсится");
+        assert_eq!(parsed.layers[0].start_ms, 0);
+        assert_eq!(parsed.layers[0].end_ms, None);
+        assert_eq!(parsed.layers[0].fade_ms, 0);
     }
 
     #[test]

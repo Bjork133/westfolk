@@ -89,6 +89,62 @@ pub fn show(
                 0.0..=1.0,
             );
 
+            let duration = layer.params.duration_ms;
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(tr(lang, Text::Timeline))
+                    .size(theme::FONT_SMALL)
+                    .color(theme.text_dim),
+            );
+            let mut start = layer.start_ms as f32 / 1000.0;
+            let start_max = (duration as f32 / 1000.0).max(1.0);
+            if value_row(ui, theme, lang, Text::Start, |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut start)
+                        .range(0.0..=start_max)
+                        .speed(0.1)
+                        .max_decimals(1),
+                )
+                .changed()
+            }) {
+                layer.start_ms = (start * 1000.0).max(0.0) as u32;
+            }
+
+            let mut until_end = layer.end_ms.is_none();
+            if ui
+                .checkbox(&mut until_end, tr(lang, Text::UntilEnd))
+                .changed()
+            {
+                layer.end_ms = if until_end { None } else { Some(duration) };
+            }
+            if layer.end_ms.is_some() {
+                let mut end = layer.end_ms.unwrap_or(duration) as f32 / 1000.0;
+                if value_row(ui, theme, lang, Text::End, |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut end)
+                            .range(0.0..=start_max)
+                            .speed(0.1)
+                            .max_decimals(1),
+                    )
+                    .changed()
+                }) {
+                    layer.end_ms = Some((end * 1000.0).max(0.0) as u32);
+                }
+            }
+
+            let mut fade = layer.fade_ms as f32 / 1000.0;
+            if value_row(ui, theme, lang, Text::Fade, |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut fade)
+                        .range(0.0..=5.0)
+                        .speed(0.05)
+                        .max_decimals(1),
+                )
+                .changed()
+            }) {
+                layer.fade_ms = (fade * 1000.0).max(0.0) as u32;
+            }
+
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 for candidate in westfolk_core::Theme::ALL {

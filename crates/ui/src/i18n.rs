@@ -141,6 +141,11 @@ pub enum Text {
     Download,
     CopyLink,
     Sharing,
+    Timeline,
+    Start,
+    End,
+    Fade,
+    UntilEnd,
 }
 
 /// Подпись темы генератора.
@@ -500,6 +505,26 @@ pub fn tr(lang: Lang, key: Text) -> &'static str {
         Text::Sharing => match lang {
             Lang::Ru => "Поделиться",
             Lang::En => "Share",
+        },
+        Text::Timeline => match lang {
+            Lang::Ru => "Таймлайн слоя",
+            Lang::En => "Layer timeline",
+        },
+        Text::Start => match lang {
+            Lang::Ru => "Начало, с",
+            Lang::En => "Start, s",
+        },
+        Text::End => match lang {
+            Lang::Ru => "Конец, с",
+            Lang::En => "End, s",
+        },
+        Text::Fade => match lang {
+            Lang::Ru => "Плавность, с",
+            Lang::En => "Fade, s",
+        },
+        Text::UntilEnd => match lang {
+            Lang::Ru => "До конца",
+            Lang::En => "Until end",
         },
     }
 }

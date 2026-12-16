@@ -75,10 +75,13 @@ impl VideoView {
         composition: &Composition,
         options: FrameOptions,
     ) {
+        let duration_ms = composition.duration_ms();
+        let time_ms = (options.time * 1000.0).max(0.0) as u32;
         let layers: Vec<(&VideoParams, f32)> = composition
             .layers
             .iter()
-            .map(|layer| (&layer.params, layer.opacity))
+            .map(|layer| (&layer.params, layer.opacity_at(time_ms, duration_ms)))
+            .filter(|(_, opacity)| *opacity > 0.001)
             .collect();
         self.renderer.render_layers(
             &render_state.device,
