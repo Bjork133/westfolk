@@ -30,10 +30,11 @@ pub struct SearchView {
     pub videos: Vec<SearchVideo>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum SearchAction {
     OpenAuthor(i64),
     OpenVideo(i64),
+    OpenTag(String),
 }
 
 /// Возвращает, изменился ли запрос, и что выбрал пользователь.
@@ -72,6 +73,34 @@ pub fn show(
                     .color(theme.text_dim),
             );
             return;
+        }
+
+        let tag = view.query.trim().trim_start_matches('#').to_lowercase();
+        if view.query.trim().starts_with('#') && !tag.is_empty() {
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
+            if response.hovered() {
+                ui.painter()
+                    .rect_filled(rect, theme::RADIUS_MD, theme.surface);
+            }
+            ui.painter().text(
+                pos2(rect.min.x + 12.0, rect.center().y - 8.0),
+                egui::Align2::LEFT_CENTER,
+                format!("#{tag}"),
+                theme::Theme::bold(theme::FONT_BODY),
+                theme.text,
+            );
+            ui.painter().text(
+                pos2(rect.min.x + 12.0, rect.center().y + 10.0),
+                egui::Align2::LEFT_CENTER,
+                tr(lang, Text::Hashtag),
+                theme::Theme::font(theme::FONT_SMALL),
+                theme.text_dim,
+            );
+            if response.clicked() {
+                action = Some(SearchAction::OpenTag(tag.clone()));
+            }
+            ui.add_space(8.0);
         }
 
         if view.authors.is_empty() && view.videos.is_empty() {

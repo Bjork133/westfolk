@@ -7,7 +7,7 @@
 use westfolk_core::{Key, Rng, Settings, VideoParams, child_key, text, video_key};
 use westfolk_db::{Db, DbError, NewVideo};
 
-use crate::feed::seed_engagement;
+use crate::feed::{publish_sound, seed_engagement};
 
 /// Сколько публикаций догоняем за один тик: защита от мира, прожитого год.
 const MAX_CATCHUP_PERIODS: u32 = 64;
@@ -82,6 +82,7 @@ pub fn tick(db: &Db, settings: &Settings, epoch: i64, now: i64) -> Result<TickRe
                     created_at: next,
                 })?;
 
+                publish_sound(db, *author_id, &key, video_id, settings, next)?;
                 let author_pairs: Vec<(Key, i64)> =
                     keys.iter().map(|(id, key)| (*key, *id)).collect();
                 seed_engagement(db, &key, video_id, &author_pairs, settings)?;

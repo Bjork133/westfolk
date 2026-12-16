@@ -9,6 +9,7 @@ use westfolk_core::Settings;
 use crate::i18n::{self, Lang, Text, tr};
 use crate::icons::Icons;
 use crate::screens;
+use crate::screens::collection::{CollectionAction, CollectionView};
 use crate::screens::editor::{self, EditorAction, EditorState};
 use crate::screens::inbox::{InboxAction, InboxItem};
 use crate::screens::profile::{ProfileAction, ProfileView};
@@ -40,6 +41,7 @@ pub enum Screen {
     Editor,
     Search,
     Inbox,
+    Collection,
 }
 
 pub struct Shell {
@@ -65,7 +67,7 @@ impl Default for Shell {
 }
 
 /// Итог кадра: изменились ли настройки и что пользователь сделал в ленте.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Outcome {
     pub settings_changed: bool,
     pub feed: FeedResponse,
@@ -74,6 +76,7 @@ pub struct Outcome {
     pub editor: Option<EditorAction>,
     pub search: Option<SearchAction>,
     pub inbox: Option<InboxAction>,
+    pub collection: Option<CollectionAction>,
 }
 
 /// Всё, что приложение передаёт в кадр: данные мира и состояние оверлеев.
@@ -89,6 +92,7 @@ pub struct View<'a> {
     pub editor_frame: Option<FeedFrame>,
     pub search: Option<&'a mut SearchView>,
     pub inbox: Option<(&'a [InboxItem], i64)>,
+    pub collection: Option<&'a CollectionView>,
 }
 
 /// Рисует кадр и возвращает то, на что приложению нужно отреагировать.
@@ -105,6 +109,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
         editor_frame,
         search,
         inbox,
+        collection,
     } = view;
     let theme = theme::DARK;
     let lang = i18n::resolve(settings.lang);
@@ -115,6 +120,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
     let mut editor_action = None;
     let mut search_action = None;
     let mut inbox_action = None;
+    let mut collection_action = None;
 
     egui::Panel::top("westfolk_tabs")
         .exact_size(theme::TAB_BAR_HEIGHT)
@@ -127,6 +133,12 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
             Screen::Editor => editor_top(ui, &theme, shell, lang),
             Screen::Search => search_top(ui, &theme, shell, lang),
             Screen::Inbox => inbox_top(ui, &theme, shell, lang),
+            Screen::Collection => {
+                let is_sound = collection
+                    .map(|view| view.waveform.is_some())
+                    .unwrap_or(true);
+                collection_top(ui, &theme, shell, lang, is_sound);
+            }
         });
 
     if matches!(shell.screen, Screen::Feed | Screen::Profile | Screen::Inbox) {
@@ -163,6 +175,11 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
                 inbox_action = screens::inbox::show(ui, &theme, lang, now, items, icons);
             }
         }
+        Screen::Collection => {
+            if let Some(view) = collection {
+                collection_action = screens::collection::show(ui, &theme, lang, view);
+            }
+        }
     });
 
     Outcome {
@@ -173,6 +190,7 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
         editor: editor_action,
         search: search_action,
         inbox: inbox_action,
+        collection: collection_action,
     }
 }
 
@@ -264,6 +282,27 @@ fn feed_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {
     if widgets::menu_button(ui, menu_rect, theme).clicked() {
         shell.screen = Screen::Settings;
     }
+}
+
+fn collection_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang, is_sound: bool) {
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), theme::TAB_BAR_HEIGHT),
+        Sense::hover(),
+    );
+
+    let back_rect =
+        Rect::from_center_size(pos2(rect.min.x + 22.0, rect.center().y), vec2(28.0, 28.0));
+    if widgets::back_button(ui, back_rect, theme).clicked() {
+        shell.screen = Screen::Feed;
+    }
+
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        tr(lang, if is_sound { Text::Sound } else { Text::Hashtag }),
+        theme::Theme::bold(theme::FONT_TAB),
+        theme.text,
+    );
 }
 
 fn inbox_top(ui: &mut Ui, theme: &Theme, shell: &mut Shell, lang: Lang) {

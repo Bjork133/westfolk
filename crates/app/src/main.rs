@@ -10,6 +10,7 @@ use westfolk_db::{Db, InteractionState, NewVideo, NotificationKind, World, defau
 use westfolk_gfx::FrameOptions;
 use westfolk_sim::feed::{FeedEntry, engage, materialize};
 use westfolk_ui::Icons;
+use westfolk_ui::screens::collection::{CollectionAction, CollectionTile, CollectionView};
 use westfolk_ui::screens::editor::EditorState;
 use westfolk_ui::screens::inbox::{InboxAction, InboxItem, InboxKind};
 use westfolk_ui::screens::profile::{ProfileAction, ProfileTile, ProfileView};
@@ -169,6 +170,7 @@ struct Westfolk {
     search: SearchView,
     search_done: String,
     inbox: Vec<InboxItem>,
+    collection: Option<CollectionView>,
 }
 
 impl Westfolk {
@@ -252,7 +254,62 @@ impl Westfolk {
             search: SearchView::default(),
             search_done: String::new(),
             inbox: Vec::new(),
+            collection: None,
         }
+    }
+
+    fn collection_tiles(&self, rows: Vec<westfolk_db::VideoRow>) -> Vec<CollectionTile> {
+        rows.iter()
+            .filter_map(|row| {
+                let composition = Composition::parse(&row.params_json)?;
+                let base = composition.base();
+                Some(CollectionTile {
+                    video_id: row.id,
+                    theme: base.theme,
+                    colors: base.palette.colors().map(srgb_bytes),
+                    duration_ms: base.duration_ms,
+                })
+            })
+            .collect()
+    }
+
+    /// Открывает страницу звука: имя, автор, waveform и видео на этом звуке.
+    fn open_sound(&mut self, sound_id: i64) {
+        let Some(sound) = self.db.sound_by_id(sound_id).ok().flatten() else {
+            return;
+        };
+        let recipe: SoundRecipe = serde_json::from_str(&sound.recipe_json)
+            .unwrap_or_else(|_| SoundRecipe::from_key(&WorldSeed::from_phrase("звук").key()));
+        let samples = westfolk_snd::render(&recipe, westfolk_snd::SAMPLE_RATE);
+        let peaks = westfolk_snd::peaks(&samples, 64);
+        if let Some(audio) = &self.audio {
+            audio.set_volume(self.settings.volume);
+            audio.play(Arc::new(samples));
+        }
+        self.current_sound = None;
+
+        let tiles =
+            self.collection_tiles(self.db.videos_by_sound(sound_id, 60).unwrap_or_default());
+        self.collection = Some(CollectionView {
+            title: sound.name,
+            subtitle: format!("@{} · {}", sound.author_name, sound.videos),
+            waveform: Some(peaks),
+            tiles,
+        });
+        self.shell.screen = Screen::Collection;
+    }
+
+    /// Открывает страницу хештега.
+    fn open_tag(&mut self, tag: &str) {
+        let rows = self.db.videos_by_tag(tag, 60).unwrap_or_default();
+        let tiles = self.collection_tiles(rows);
+        self.collection = Some(CollectionView {
+            title: format!("#{}", tag.trim_start_matches('#')),
+            subtitle: tiles.len().to_string(),
+            waveform: None,
+            tiles,
+        });
+        self.shell.screen = Screen::Collection;
     }
 
     /// Загружает входящие и открывает экран.
@@ -558,6 +615,12 @@ impl Westfolk {
                 self.open_profile(entry.author_id);
                 Ok(())
             }
+            FeedAction::OpenSound => {
+                if let Some(sound_id) = entry.sound_id {
+                    self.open_sound(sound_id);
+                }
+                Ok(())
+            }
         };
         if let Err(err) = result {
             eprintln!("westfolk: действие не сохранилось: {err}");
@@ -743,6 +806,7 @@ impl eframe::App for Westfolk {
                 editor_frame,
                 search: Some(&mut self.search),
                 inbox: Some((&self.inbox, now_unix())),
+                collection: self.collection.as_ref(),
             },
         );
 
@@ -802,7 +866,12 @@ impl eframe::App for Westfolk {
         match outcome.search {
             Some(SearchAction::OpenAuthor(author_id)) => self.open_profile(author_id),
             Some(SearchAction::OpenVideo(video_id)) => self.open_video(video_id),
+            Some(SearchAction::OpenTag(tag)) => self.open_tag(&tag),
             None => {}
+        }
+
+        if let Some(CollectionAction::OpenVideo(video_id)) = outcome.collection {
+            self.open_video(video_id);
         }
 
         if let Some(InboxAction::OpenVideo(video_id)) = outcome.inbox {

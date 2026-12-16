@@ -190,8 +190,13 @@ fn rail(
         }
     }
 
-    // Диск звука: вращается вместе с проигрыванием.
+    // Диск звука: вращается вместе с проигрыванием, тап открывает страницу.
     let disc_center = pos2(x, bottom);
+    let disc_hit = ui.interact(
+        Rect::from_center_size(disc_center, vec2(44.0, 44.0)),
+        egui::Id::unique("westfolk_rail_sound"),
+        Sense::click(),
+    );
     ui.painter()
         .circle_filled(disc_center, 21.0, theme.surface_raised);
     ui.painter().circle_stroke(
@@ -212,6 +217,9 @@ fn rail(
     }
     ui.painter()
         .circle_filled(disc_center, 6.0, Color32::from_white_alpha(210));
+    if disc_hit.clicked() {
+        action = Some(FeedAction::OpenSound);
+    }
 
     action
 }

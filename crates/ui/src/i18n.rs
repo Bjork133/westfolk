@@ -137,6 +137,7 @@ pub enum Text {
     Waveform,
     Arp,
     Listen,
+    Hashtag,
 }
 
 /// Подпись темы генератора.
@@ -480,6 +481,10 @@ pub fn tr(lang: Lang, key: Text) -> &'static str {
         Text::Listen => match lang {
             Lang::Ru => "Прослушать",
             Lang::En => "Listen",
+        },
+        Text::Hashtag => match lang {
+            Lang::Ru => "Хештег",
+            Lang::En => "Hashtag",
         },
     }
 }

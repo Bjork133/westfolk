@@ -26,6 +26,7 @@ pub struct FeedEntry {
     pub composition: Composition,
     pub caption: String,
     /// Звук видео: свой сохранённый или выведенный из ключа.
+    pub sound_id: Option<i64>,
     pub sound_recipe: SoundRecipe,
     pub sound_name: String,
 }
@@ -69,7 +70,46 @@ pub fn materialize(db: &Db, seed: &WorldSeed, settings: &Settings) -> Result<(),
                 source: "feed",
                 created_at,
             })?;
+            publish_sound(db, *author_id, &key, video_id, settings, created_at)?;
             seed_engagement(db, &key, video_id, &authors, settings)?;
+        }
+    }
+    Ok(())
+}
+
+/// Сохраняет звук видео и иногда заимствует чужой: заимствующий получает
+/// ссылку на автора оригинала через `sound_borrows`.
+pub(crate) fn publish_sound(
+    db: &Db,
+    author_id: i64,
+    video_key: &Key,
+    video_id: i64,
+    settings: &Settings,
+    created_at: i64,
+) -> Result<(), DbError> {
+    let sound_key = child_key(video_key, b"sound");
+    let recipe = SoundRecipe::from_key(&sound_key);
+    let recipe_json = serde_json::to_string(&recipe)?;
+    let name = text::sound_name(&sound_key, settings.english_chance);
+    let own = db.ensure_sound(
+        author_id,
+        &sound_key.to_hex(),
+        &recipe_json,
+        &name,
+        created_at,
+    )?;
+    db.attach_sound(video_id, own)?;
+
+    let borrow_seed = child_key(video_key, b"borrow");
+    let mut rng = Rng::from_key(&borrow_seed);
+    if rng.f32() < 0.3 {
+        let ids = db.sound_ids(500)?;
+        if !ids.is_empty() {
+            let pick = ids[(rng.next_u64() as usize) % ids.len()];
+            if pick != own {
+                db.attach_sound(video_id, pick)?;
+                db.record_borrow(video_id, pick)?;
+            }
         }
     }
     Ok(())
@@ -175,6 +215,7 @@ pub fn feed(db: &Db, settings: &Settings, limit: u32) -> Result<Vec<FeedEntry>, 
                     author_key: author.author_key.unwrap_or_default(),
                     composition,
                     caption: video.caption,
+                    sound_id: video.sound_id,
                     sound_recipe,
                     sound_name,
                 },
@@ -253,6 +294,24 @@ mod tests {
             db.comments(video.id, 100).unwrap().len(),
             comments,
             "комменты продублировались"
+        );
+    }
+
+    #[test]
+    fn every_video_gets_a_sound_and_some_borrow() {
+        let db = test_db();
+        let seed = WorldSeed::from_phrase("звуки");
+        let settings = Settings::default();
+        materialize(&db, &seed, &settings).expect("мир");
+
+        let videos = db.feed_videos(500).expect("видео");
+        assert!(
+            videos.iter().all(|(video, _)| video.sound_id.is_some()),
+            "у каждого видео должен быть звук"
+        );
+        assert!(
+            db.borrow_count().expect("заимствования") > 0,
+            "авторы ни разу не заимствовали звук"
         );
     }
 

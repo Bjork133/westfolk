@@ -1,5 +1,6 @@
 //! Экраны приложения: лента и настройки.
 
+pub mod collection;
 pub mod editor;
 pub mod feed;
 pub mod inbox;
@@ -38,6 +39,7 @@ pub enum FeedAction {
     Comment,
     Share,
     OpenAuthor,
+    OpenSound,
 }
 
 /// Один комментарий для шторки.
