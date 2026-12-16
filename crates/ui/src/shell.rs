@@ -4,12 +4,12 @@
 //! egui: так держится сетка TikTok без «родных» рамок и отступов.
 
 use egui::{Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
-use westfolk_core::{Settings, VideoParams};
+use westfolk_core::Settings;
 
 use crate::i18n::{self, Lang, Text, tr};
 use crate::icons::Icons;
 use crate::screens;
-use crate::screens::editor::{self, EditorAction};
+use crate::screens::editor::{self, EditorAction, EditorState};
 use crate::screens::inbox::{InboxAction, InboxItem};
 use crate::screens::profile::{ProfileAction, ProfileView};
 use crate::screens::search::{SearchAction, SearchView};
@@ -85,7 +85,7 @@ pub struct View<'a> {
     pub sheet: Option<&'a mut CommentsSheet>,
     pub profile: Option<&'a ProfileView>,
     pub icons: Option<&'a Icons>,
-    pub editor: Option<&'a mut VideoParams>,
+    pub editor: Option<&'a mut EditorState>,
     pub editor_frame: Option<FeedFrame>,
     pub search: Option<&'a mut SearchView>,
     pub inbox: Option<(&'a [InboxItem], i64)>,
@@ -148,8 +148,8 @@ pub fn show(ui: &mut Ui, shell: &mut Shell, view: View<'_>) -> Outcome {
             }
         }
         Screen::Editor => {
-            if let Some(params) = editor {
-                editor_action = editor::show(ui, &theme, lang, params, editor_frame);
+            if let Some(state) = editor {
+                editor_action = editor::show(ui, &theme, lang, state, editor_frame);
             }
         }
         Screen::Search => {

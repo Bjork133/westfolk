@@ -6,7 +6,8 @@
 
 use westfolk_core::text;
 use westfolk_core::{
-    Key, Rng, Settings, Theme, VideoParams, WorldSeed, author_key, child_key, video_key,
+    Composition, Key, Rng, Settings, Theme, VideoParams, WorldSeed, author_key, child_key,
+    video_key,
 };
 use westfolk_db::{Db, DbError, NewVideo};
 
@@ -22,7 +23,7 @@ pub struct FeedEntry {
     pub author_id: i64,
     pub author_name: String,
     pub author_key: String,
-    pub params: VideoParams,
+    pub composition: Composition,
     pub caption: String,
     /// Ключ звука этого видео (hex) и его вавилонское имя.
     pub sound_key: String,
@@ -150,8 +151,8 @@ pub fn feed(db: &Db, settings: &Settings, limit: u32) -> Result<Vec<FeedEntry>, 
     let mut scored: Vec<(f32, FeedEntry)> = rows
         .into_iter()
         .filter_map(|(video, author)| {
-            let params: VideoParams = serde_json::from_str(&video.params_json).ok()?;
-            let base = taste_weight(settings, params.theme).max(0.02);
+            let composition = Composition::parse(&video.params_json)?;
+            let base = taste_weight(settings, composition.theme()).max(0.02);
             let score = base * (0.6 + jitter(&video.video_key) * 0.8);
             let sound = child_key(&Key::from_hex(&video.video_key).ok()?, b"sound");
             let sound_name = text::sound_name(&sound, settings.english_chance);
@@ -162,7 +163,7 @@ pub fn feed(db: &Db, settings: &Settings, limit: u32) -> Result<Vec<FeedEntry>, 
                     author_id: video.author_id,
                     author_name: author.name,
                     author_key: author.author_key.unwrap_or_default(),
-                    params,
+                    composition,
                     caption: video.caption,
                     sound_key: sound.to_hex(),
                     sound_name,
@@ -213,7 +214,7 @@ mod tests {
         for entry in &entries {
             assert!(!entry.author_name.is_empty());
             assert!(!entry.caption.is_empty(), "подпись не должна быть пустой");
-            assert!((15_000..=180_000).contains(&entry.params.duration_ms));
+            assert!((15_000..=180_000).contains(&entry.composition.duration_ms()));
         }
     }
 
@@ -298,7 +299,7 @@ mod tests {
         let entries = feed(&db, &settings, 60).expect("лента собирается");
         let top = entries.first().expect("лента не пустая");
         assert_eq!(
-            top.params.theme,
+            top.composition.theme(),
             Theme::Fractals,
             "в углу фракталов первым должен идти фрактал"
         );

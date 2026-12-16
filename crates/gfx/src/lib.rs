@@ -1,15 +1,15 @@
 //! GPU-рендер контента: четыре семейства генераторов на общем uniform-контракте.
 //!
-//! Кадр считается целиком из [`VideoParams`] и [`FrameOptions`]: ни файлов, ни
-//! кэша. Рендерер рисует в текстуру, которую вызывающий отдаёт в egui или
-//! читает для экспорта.
+//! Кадр считается целиком из слоёв [`VideoParams`] и [`FrameOptions`]: ни
+//! файлов, ни кэша. Слои смешиваются по прозрачности через альфа-блендинг,
+//! поэтому композиция из нескольких генераторов рисуется одним проходом.
 //!
 //! Раскладка `Uniforms` общая для всех шейдеров: поля `p` и `q` каждый шейдер
-//! толкует по-своему, палитра и гладкость — общие.
+//! толкует по-своему, палитра, гладкость и прозрачность — общие.
 
 use bytemuck::{Pod, Zeroable};
-use westfolk_core::VideoParams;
 use westfolk_core::settings::Theme;
+use westfolk_core::{MAX_LAYERS, VideoParams};
 use wgpu::util::DeviceExt;
 
 /// Формат кадра: sRGB, чтобы шейдеры работали в линейном пространстве.
@@ -46,7 +46,8 @@ struct Uniforms {
     time: f32,
     seed: f32,
     smoothness: f32,
-    reserved: f32,
+    /// Прозрачность слоя: шейдеры пишут её в альфу.
+    opacity: f32,
     pad: [f32; 2],
     p: [f32; 4],
     q: [f32; 4],
@@ -56,7 +57,7 @@ struct Uniforms {
 }
 
 impl Uniforms {
-    fn new(params: &VideoParams, options: FrameOptions, size: (u32, u32)) -> Self {
+    fn new(params: &VideoParams, options: FrameOptions, size: (u32, u32), opacity: f32) -> Self {
         let (p, q, seed) = match params.theme {
             Theme::Noise => {
                 let noise = params.noise;
@@ -109,7 +110,7 @@ impl Uniforms {
             time: options.time,
             seed: (seed % 4096) as f32,
             smoothness: options.smoothness.clamp(0.0, 1.0),
-            reserved: 0.0,
+            opacity: opacity.clamp(0.0, 1.0),
             pad: [0.0, 0.0],
             p,
             q,
@@ -134,8 +135,8 @@ const THEMES: [Theme; 4] = Theme::ALL;
 
 pub struct VideoRenderer {
     pipelines: [wgpu::RenderPipeline; 4],
-    bind_group: wgpu::BindGroup,
-    uniforms: wgpu::Buffer,
+    bind_groups: [wgpu::BindGroup; MAX_LAYERS],
+    uniforms: [wgpu::Buffer; MAX_LAYERS],
 }
 
 impl VideoRenderer {
@@ -154,19 +155,22 @@ impl VideoRenderer {
             }],
         });
 
-        let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("westfolk-video-uniforms"),
-            contents: bytemuck::bytes_of(&Uniforms::zeroed()),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        let uniforms: [wgpu::Buffer; MAX_LAYERS] = std::array::from_fn(|_| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("westfolk-video-uniforms"),
+                contents: bytemuck::bytes_of(&Uniforms::zeroed()),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            })
         });
-
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("westfolk-video"),
-            layout: &bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniforms.as_entire_binding(),
-            }],
+        let bind_groups: [wgpu::BindGroup; MAX_LAYERS] = std::array::from_fn(|index| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("westfolk-video"),
+                layout: &bind_group_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms[index].as_entire_binding(),
+                }],
+            })
         });
 
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -198,7 +202,7 @@ impl VideoRenderer {
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: TARGET_FORMAT,
-                        blend: None,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -209,12 +213,12 @@ impl VideoRenderer {
 
         Self {
             pipelines,
-            bind_group,
+            bind_groups,
             uniforms,
         }
     }
 
-    /// Рисует кадр `params` в момент `options.time` секунд.
+    /// Рисует один слой с полной непрозрачностью.
     pub fn render(
         &self,
         device: &wgpu::Device,
@@ -224,14 +228,24 @@ impl VideoRenderer {
         options: FrameOptions,
         size: (u32, u32),
     ) {
-        let uniforms = Uniforms::new(params, options, size);
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        self.render_layers(device, queue, view, &[(params, 1.0)], options, size);
+    }
 
-        let index = THEMES
-            .iter()
-            .position(|theme| *theme == params.theme)
-            .unwrap_or(0);
-        let pipeline = &self.pipelines[index];
+    /// Рисует композицию: слои снизу вверх, каждый со своей прозрачностью.
+    pub fn render_layers(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: &wgpu::TextureView,
+        layers: &[(&VideoParams, f32)],
+        options: FrameOptions,
+        size: (u32, u32),
+    ) {
+        let layers = &layers[..layers.len().min(MAX_LAYERS)];
+        for (index, (params, opacity)) in layers.iter().enumerate() {
+            let uniforms = Uniforms::new(params, options, size, *opacity);
+            queue.write_buffer(&self.uniforms[index], 0, bytemuck::bytes_of(&uniforms));
+        }
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("westfolk-video"),
@@ -253,9 +267,15 @@ impl VideoRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.draw(0..3, 0..1);
+            for (index, (params, _)) in layers.iter().enumerate() {
+                let pipeline = &self.pipelines[THEMES
+                    .iter()
+                    .position(|theme| *theme == params.theme)
+                    .unwrap_or(0)];
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &self.bind_groups[index], &[]);
+                pass.draw(0..3, 0..1);
+            }
         }
         queue.submit(Some(encoder.finish()));
     }

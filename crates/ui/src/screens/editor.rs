@@ -1,10 +1,9 @@
-//! Редактор: живое превью и параметры будущего видео.
+//! Редактор: живое превью, до трёх слоёв с прозрачностью и публикация.
 //!
-//! Пока один слой: тема, палитра, длительность и параметры генератора. Слои и
-//! таймлайн — следующий шаг.
+//! Таймлайн и собственный звук — следующий шаг.
 
 use egui::{Color32, Rect, RichText, Sense, Ui, vec2};
-use westfolk_core::{Theme, VideoParams};
+use westfolk_core::{Layer, MAX_LAYERS, VideoParams};
 
 use crate::i18n::{Lang, Text, theme_text, tr};
 use crate::screens::FeedFrame;
@@ -15,11 +14,32 @@ pub enum EditorAction {
     Publish,
 }
 
+/// Состояние редактора: слои и выбранный слой.
+#[derive(Clone, Debug)]
+pub struct EditorState {
+    pub layers: Vec<Layer>,
+    pub selected: usize,
+}
+
+impl EditorState {
+    pub fn from_params(params: VideoParams) -> Self {
+        Self {
+            layers: vec![Layer::new(params, 1.0)],
+            selected: 0,
+        }
+    }
+
+    pub fn selected_mut(&mut self) -> Option<&mut Layer> {
+        let index = self.selected.min(self.layers.len().saturating_sub(1));
+        self.layers.get_mut(index)
+    }
+}
+
 pub fn show(
     ui: &mut Ui,
     theme: &UiTheme,
     lang: Lang,
-    params: &mut VideoParams,
+    state: &mut EditorState,
     frame: Option<FeedFrame>,
 ) -> Option<EditorAction> {
     let mut action = None;
@@ -33,8 +53,7 @@ pub fn show(
     );
 
     egui::ScrollArea::vertical().show(&mut column_ui, |ui| {
-        // Превью: та же вертикаль, что в ленте, но меньше.
-        let preview_height = (ui.available_height() * 0.38).clamp(160.0, 360.0);
+        let preview_height = (ui.available_height() * 0.32).clamp(150.0, 320.0);
         let preview_width = preview_height * 9.0 / 16.0;
         let (rect, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), preview_height), Sense::hover());
@@ -51,153 +70,94 @@ pub fn show(
                 .rect_filled(image_rect, theme::RADIUS_MD, theme.surface);
         }
 
-        ui.add_space(10.0);
-
-        ui.horizontal_wrapped(|ui| {
-            for candidate in Theme::ALL {
-                let selected = params.theme == candidate;
-                let button = egui::Button::new(
-                    RichText::new(tr(lang, theme_text(candidate)))
-                        .size(theme::FONT_SMALL)
-                        .color(if selected { theme.bg } else { theme.text }),
-                )
-                .fill(if selected { theme.text } else { theme.surface })
-                .corner_radius(theme::RADIUS_PILL);
-                if ui.add(button).clicked() {
-                    params.theme = candidate;
-                }
-            }
-        });
-
         ui.add_space(8.0);
-        slider(
-            ui,
-            theme,
-            lang,
-            Text::Hue,
-            &mut params.palette.base_hue,
-            0.0..=1.0,
-        );
-        slider(
-            ui,
-            theme,
-            lang,
-            Text::Spread,
-            &mut params.palette.spread,
-            0.0..=1.0,
-        );
-        slider(
-            ui,
-            theme,
-            lang,
-            Text::Saturation,
-            &mut params.palette.saturation,
-            0.0..=1.0,
-        );
-        slider(
-            ui,
-            theme,
-            lang,
-            Text::Lightness,
-            &mut params.palette.lightness,
-            0.0..=1.0,
-        );
+        layer_bar(ui, theme, lang, state);
 
-        let mut seconds = params.duration_ms / 1000;
-        if value_row(ui, theme, lang, Text::Duration, |ui| {
-            ui.add(egui::DragValue::new(&mut seconds).range(5..=180).speed(1.0))
-                .changed()
-        }) {
-            params.duration_ms = seconds * 1000;
-        }
+        ui.add_space(6.0);
+        let mut remove_after = None;
+        if let Some(layer) = state.selected_mut() {
+            slider(
+                ui,
+                theme,
+                lang,
+                Text::Opacity,
+                &mut layer.opacity,
+                0.0..=1.0,
+            );
 
-        ui.add_space(8.0);
-        match params.theme {
-            Theme::Noise => {
-                let noise = &mut params.noise;
-                slider(ui, theme, lang, Text::Scale, &mut noise.scale, 0.6..=6.0);
-                slider(ui, theme, lang, Text::Warp, &mut noise.warp, 0.0..=1.2);
-                slider(ui, theme, lang, Text::Speed, &mut noise.speed, 0.04..=0.35);
-                slider(
-                    ui,
-                    theme,
-                    lang,
-                    Text::Contrast,
-                    &mut noise.contrast,
-                    0.7..=1.6,
-                );
-                let mut octaves = noise.octaves;
-                if value_row(ui, theme, lang, Text::Octaves, |ui| {
-                    ui.add(egui::DragValue::new(&mut octaves).range(1..=6))
-                        .changed()
-                }) {
-                    noise.octaves = octaves;
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                for candidate in westfolk_core::Theme::ALL {
+                    let selected = layer.params.theme == candidate;
+                    let button = egui::Button::new(
+                        RichText::new(tr(lang, theme_text(candidate)))
+                            .size(theme::FONT_SMALL)
+                            .color(if selected { theme.bg } else { theme.text }),
+                    )
+                    .fill(if selected { theme.text } else { theme.surface })
+                    .corner_radius(theme::RADIUS_PILL);
+                    if ui.add(button).clicked() {
+                        layer.params.theme = candidate;
+                    }
                 }
+            });
+
+            ui.add_space(6.0);
+            let params = &mut layer.params;
+            slider(
+                ui,
+                theme,
+                lang,
+                Text::Hue,
+                &mut params.palette.base_hue,
+                0.0..=1.0,
+            );
+            slider(
+                ui,
+                theme,
+                lang,
+                Text::Spread,
+                &mut params.palette.spread,
+                0.0..=1.0,
+            );
+            slider(
+                ui,
+                theme,
+                lang,
+                Text::Saturation,
+                &mut params.palette.saturation,
+                0.0..=1.0,
+            );
+            slider(
+                ui,
+                theme,
+                lang,
+                Text::Lightness,
+                &mut params.palette.lightness,
+                0.0..=1.0,
+            );
+
+            let mut seconds = params.duration_ms / 1000;
+            if value_row(ui, theme, lang, Text::Duration, |ui| {
+                ui.add(egui::DragValue::new(&mut seconds).range(5..=180).speed(1.0))
+                    .changed()
+            }) {
+                params.duration_ms = seconds * 1000;
             }
-            Theme::Geometry => {
-                let geometry = &mut params.geometry;
-                let mut symmetry = geometry.symmetry;
-                if value_row(ui, theme, lang, Text::Symmetry, |ui| {
-                    ui.add(egui::DragValue::new(&mut symmetry).range(2..=12))
-                        .changed()
-                }) {
-                    geometry.symmetry = symmetry;
-                }
-                slider(ui, theme, lang, Text::Rings, &mut geometry.rings, 1.0..=9.0);
-                slider(ui, theme, lang, Text::Speed, &mut geometry.spin, 0.05..=0.8);
-                slider(
-                    ui,
-                    theme,
-                    lang,
-                    Text::Weight,
-                    &mut geometry.weight,
-                    0.05..=1.0,
-                );
-                slider(ui, theme, lang, Text::Glow, &mut geometry.glow, 0.0..=1.0);
-            }
-            Theme::Fractals => {
-                let fractals = &mut params.fractals;
-                slider(ui, theme, lang, Text::Zoom, &mut fractals.zoom, 0.6..=2.4);
-                slider(
-                    ui,
-                    theme,
-                    lang,
-                    Text::CenterX,
-                    &mut fractals.center_x,
-                    -0.6..=0.6,
-                );
-                slider(
-                    ui,
-                    theme,
-                    lang,
-                    Text::CenterY,
-                    &mut fractals.center_y,
-                    -0.6..=0.6,
-                );
-                let mut iterations = fractals.iterations;
-                if value_row(ui, theme, lang, Text::Iterations, |ui| {
-                    ui.add(egui::DragValue::new(&mut iterations).range(24..=192))
-                        .changed()
-                }) {
-                    fractals.iterations = iterations;
-                }
-            }
-            Theme::Morph => {
-                let morph = &mut params.morph;
-                let mut shapes = morph.shapes;
-                if value_row(ui, theme, lang, Text::Shapes, |ui| {
-                    ui.add(egui::DragValue::new(&mut shapes).range(2..=8))
-                        .changed()
-                }) {
-                    morph.shapes = shapes;
-                }
-                slider(ui, theme, lang, Text::Speed, &mut morph.speed, 0.1..=0.8);
-                slider(ui, theme, lang, Text::Warp, &mut morph.warp, 0.0..=1.0);
-                slider(ui, theme, lang, Text::Glow, &mut morph.glow, 0.0..=1.0);
+
+            ui.add_space(6.0);
+            theme_params(ui, theme, lang, params);
+
+            if state.layers.len() > 1 && ui.button(tr(lang, Text::RemoveLayer)).clicked() {
+                remove_after = Some(state.selected);
             }
         }
+        if let Some(index) = remove_after {
+            state.layers.remove(index);
+            state.selected = state.selected.min(state.layers.len().saturating_sub(1));
+        }
 
-        ui.add_space(16.0);
+        ui.add_space(14.0);
         ui.vertical_centered(|ui| {
             let button = egui::Button::new(
                 RichText::new(tr(lang, Text::Publish))
@@ -215,6 +175,126 @@ pub fn show(
     });
 
     action
+}
+
+fn layer_bar(ui: &mut Ui, theme: &UiTheme, lang: Lang, state: &mut EditorState) {
+    ui.horizontal_wrapped(|ui| {
+        for index in 0..state.layers.len() {
+            let selected = state.selected == index;
+            let label = format!("{} {}", tr(lang, Text::Layer), index + 1);
+            let button = egui::Button::new(
+                RichText::new(label)
+                    .size(theme::FONT_SMALL)
+                    .color(if selected { theme.bg } else { theme.text }),
+            )
+            .fill(if selected { theme.text } else { theme.surface })
+            .corner_radius(theme::RADIUS_PILL);
+            if ui.add(button).clicked() {
+                state.selected = index;
+            }
+        }
+
+        if state.layers.len() < MAX_LAYERS {
+            let add =
+                egui::Button::new(RichText::new("+").size(theme::FONT_BODY).color(theme.text))
+                    .fill(theme.surface)
+                    .corner_radius(theme::RADIUS_PILL);
+            if ui.add(add).clicked() {
+                let key = westfolk_core::WorldSeed::random().key();
+                state
+                    .layers
+                    .push(Layer::new(VideoParams::from_key(&key), 0.6));
+                state.selected = state.layers.len() - 1;
+            }
+        }
+    });
+}
+
+fn theme_params(ui: &mut Ui, theme: &UiTheme, lang: Lang, params: &mut VideoParams) {
+    match params.theme {
+        westfolk_core::Theme::Noise => {
+            let noise = &mut params.noise;
+            slider(ui, theme, lang, Text::Scale, &mut noise.scale, 0.6..=6.0);
+            slider(ui, theme, lang, Text::Warp, &mut noise.warp, 0.0..=1.2);
+            slider(ui, theme, lang, Text::Speed, &mut noise.speed, 0.04..=0.35);
+            slider(
+                ui,
+                theme,
+                lang,
+                Text::Contrast,
+                &mut noise.contrast,
+                0.7..=1.6,
+            );
+            let mut octaves = noise.octaves;
+            if value_row(ui, theme, lang, Text::Octaves, |ui| {
+                ui.add(egui::DragValue::new(&mut octaves).range(1..=6))
+                    .changed()
+            }) {
+                noise.octaves = octaves;
+            }
+        }
+        westfolk_core::Theme::Geometry => {
+            let geometry = &mut params.geometry;
+            let mut symmetry = geometry.symmetry;
+            if value_row(ui, theme, lang, Text::Symmetry, |ui| {
+                ui.add(egui::DragValue::new(&mut symmetry).range(2..=12))
+                    .changed()
+            }) {
+                geometry.symmetry = symmetry;
+            }
+            slider(ui, theme, lang, Text::Rings, &mut geometry.rings, 1.0..=9.0);
+            slider(ui, theme, lang, Text::Speed, &mut geometry.spin, 0.05..=0.8);
+            slider(
+                ui,
+                theme,
+                lang,
+                Text::Weight,
+                &mut geometry.weight,
+                0.05..=1.0,
+            );
+            slider(ui, theme, lang, Text::Glow, &mut geometry.glow, 0.0..=1.0);
+        }
+        westfolk_core::Theme::Fractals => {
+            let fractals = &mut params.fractals;
+            slider(ui, theme, lang, Text::Zoom, &mut fractals.zoom, 0.6..=2.4);
+            slider(
+                ui,
+                theme,
+                lang,
+                Text::CenterX,
+                &mut fractals.center_x,
+                -0.6..=0.6,
+            );
+            slider(
+                ui,
+                theme,
+                lang,
+                Text::CenterY,
+                &mut fractals.center_y,
+                -0.6..=0.6,
+            );
+            let mut iterations = fractals.iterations;
+            if value_row(ui, theme, lang, Text::Iterations, |ui| {
+                ui.add(egui::DragValue::new(&mut iterations).range(24..=192))
+                    .changed()
+            }) {
+                fractals.iterations = iterations;
+            }
+        }
+        westfolk_core::Theme::Morph => {
+            let morph = &mut params.morph;
+            let mut shapes = morph.shapes;
+            if value_row(ui, theme, lang, Text::Shapes, |ui| {
+                ui.add(egui::DragValue::new(&mut shapes).range(2..=8))
+                    .changed()
+            }) {
+                morph.shapes = shapes;
+            }
+            slider(ui, theme, lang, Text::Speed, &mut morph.speed, 0.1..=0.8);
+            slider(ui, theme, lang, Text::Warp, &mut morph.warp, 0.0..=1.0);
+            slider(ui, theme, lang, Text::Glow, &mut morph.glow, 0.0..=1.0);
+        }
+    }
 }
 
 fn slider(

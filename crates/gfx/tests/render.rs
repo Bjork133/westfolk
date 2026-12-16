@@ -161,6 +161,50 @@ fn every_generator_renders_a_varied_frame() {
 }
 
 #[test]
+fn layers_blend_into_a_different_frame() {
+    let Some((device, queue)) = open_device() else {
+        eprintln!("нет доступного GPU — тест слоёв пропущен");
+        return;
+    };
+
+    let seed = WorldSeed::from_phrase("слои");
+    let first = params_of(Theme::Noise, &seed);
+    let second = params_of(Theme::Morph, &seed);
+
+    let (width, height) = (64, 64);
+    let (texture, view) = create_target(&device, width, height);
+    let renderer = VideoRenderer::new(&device);
+    let options = FrameOptions {
+        time: 1.5,
+        smoothness: 0.5,
+    };
+
+    renderer.render(&device, &queue, &view, &first, options, (width, height));
+    let single = read_back(&device, &queue, &texture, width, height);
+
+    renderer.render_layers(
+        &device,
+        &queue,
+        &view,
+        &[(&first, 1.0), (&second, 0.6)],
+        options,
+        (width, height),
+    );
+    let blended = read_back(&device, &queue, &texture, width, height);
+
+    let changed = single
+        .chunks_exact(4)
+        .zip(blended.chunks_exact(4))
+        .filter(|(left, right)| left[..3] != right[..3])
+        .count();
+    let total = single.len() / 4;
+    assert!(
+        changed * 10 > total,
+        "второй слой почти не повлиял: {changed} из {total} пикселей"
+    );
+}
+
+#[test]
 fn smoothness_reduces_neighbour_spread() {
     let Some((device, queue)) = open_device() else {
         eprintln!("нет доступного GPU — тест гладкости пропущен");

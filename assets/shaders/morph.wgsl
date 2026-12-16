@@ -77,5 +77,6 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let centered = uv * 2.0 - vec2<f32>(1.0);
     color *= clamp(1.0 - 0.30 * dot(centered, centered), 0.4, 1.0);
 
-    return vec4<f32>(color, 1.0);
+    // reserved хранит прозрачность слоя при смешивании.
+    return vec4<f32>(color, clamp(u.reserved, 0.0, 1.0));
 }

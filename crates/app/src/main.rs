@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use eframe::egui;
 use eframe::wgpu;
-use westfolk_core::{Key, Settings, SoundRecipe, Theme, VideoParams, WorldSeed, text};
+use westfolk_core::{Composition, Key, Settings, SoundRecipe, Theme, VideoParams, WorldSeed, text};
 use westfolk_db::{Db, InteractionState, NewVideo, NotificationKind, World, default_db_path};
 use westfolk_gfx::FrameOptions;
 use westfolk_sim::feed::{FeedEntry, engage, materialize};
 use westfolk_ui::Icons;
+use westfolk_ui::screens::editor::EditorState;
 use westfolk_ui::screens::inbox::{InboxAction, InboxItem, InboxKind};
 use westfolk_ui::screens::profile::{ProfileAction, ProfileTile, ProfileView};
 use westfolk_ui::screens::search::{SearchAction, SearchAuthor, SearchVideo, SearchView};
@@ -63,14 +64,19 @@ impl VideoView {
     fn render(
         &self,
         render_state: &eframe::egui_wgpu::RenderState,
-        params: &VideoParams,
+        composition: &Composition,
         options: FrameOptions,
     ) {
-        self.renderer.render(
+        let layers: Vec<(&VideoParams, f32)> = composition
+            .layers
+            .iter()
+            .map(|layer| (&layer.params, layer.opacity))
+            .collect();
+        self.renderer.render_layers(
             &render_state.device,
             &render_state.queue,
             &self.view,
-            params,
+            &layers,
             options,
             self.size,
         );
@@ -158,7 +164,7 @@ struct Westfolk {
     profile: Option<ProfileView>,
     profile_author: i64,
     icons: Icons,
-    editor: Option<VideoParams>,
+    editor: Option<EditorState>,
     editor_started: f64,
     search: SearchView,
     search_done: String,
@@ -349,11 +355,12 @@ impl Westfolk {
         let tiles = rows
             .iter()
             .filter_map(|row| {
-                let params: VideoParams = serde_json::from_str(&row.params_json).ok()?;
+                let composition = Composition::parse(&row.params_json)?;
+                let base = composition.base();
                 Some(ProfileTile {
-                    theme: params.theme,
-                    colors: params.palette.colors().map(srgb_bytes),
-                    duration_ms: params.duration_ms,
+                    theme: base.theme,
+                    colors: base.palette.colors().map(srgb_bytes),
+                    duration_ms: base.duration_ms,
                 })
             })
             .collect();
@@ -427,13 +434,18 @@ impl Westfolk {
 
     /// Публикует видео из редактора от имени пользователя.
     fn publish(&mut self) {
-        let Some(params) = self.editor else {
+        let Some(editor) = self.editor.as_ref() else {
             return;
         };
+        let composition = Composition {
+            layers: editor.layers.clone(),
+        }
+        .sanitized();
+        let params = *composition.base();
         let key = WorldSeed::random().key();
         let key_hex = key.to_hex();
         let caption = text::caption(&key, self.settings.english_chance);
-        let params_json = match serde_json::to_string(&params) {
+        let params_json = match composition.to_json() {
             Ok(json) => json,
             Err(err) => {
                 eprintln!("westfolk: параметры не сериализуются: {err}");
@@ -616,12 +628,17 @@ impl eframe::App for Westfolk {
                 if self.editor_started == 0.0 {
                     self.editor_started = now;
                 }
-                if let (Some(video), Some(params)) = (self.video.as_ref(), self.editor.as_ref()) {
-                    let duration = (params.duration_ms as f32 / 1000.0).max(0.1);
+                if let (Some(video), Some(state)) = (self.video.as_ref(), self.editor.as_ref()) {
+                    let composition = Composition {
+                        layers: state.layers.clone(),
+                    }
+                    .sanitized();
+                    let base = *composition.base();
+                    let duration = (base.duration_ms as f32 / 1000.0).max(0.1);
                     let time = ((now - self.editor_started).max(0.0) as f32) % duration;
                     video.render(
                         render_state,
-                        params,
+                        &composition,
                         FrameOptions {
                             time,
                             smoothness: self.settings.smoothness,
@@ -629,8 +646,8 @@ impl eframe::App for Westfolk {
                     );
                     editor_frame = Some(FeedFrame {
                         texture: video.texture_id,
-                        theme: params.theme,
-                        duration_ms: params.duration_ms,
+                        theme: base.theme,
+                        duration_ms: base.duration_ms,
                         author: "я".to_owned(),
                         caption: String::new(),
                         likes: 0,
@@ -656,13 +673,13 @@ impl eframe::App for Westfolk {
                 }
 
                 if let Some(video) = self.video.as_ref() {
-                    let duration = (entry.params.duration_ms as f32 / 1000.0).max(0.1);
+                    let duration = (entry.composition.duration_ms() as f32 / 1000.0).max(0.1);
                     let elapsed = (now - self.feed.started).max(0.0) as f32;
                     let time = elapsed % duration;
 
                     video.render(
                         render_state,
-                        &entry.params,
+                        &entry.composition,
                         FrameOptions {
                             time,
                             smoothness: self.settings.smoothness,
@@ -671,8 +688,8 @@ impl eframe::App for Westfolk {
 
                     feed_frame = Some(FeedFrame {
                         texture: video.texture_id,
-                        theme: entry.params.theme,
-                        duration_ms: entry.params.duration_ms,
+                        theme: entry.composition.theme(),
+                        duration_ms: entry.composition.duration_ms(),
                         author: entry.author_name.clone(),
                         caption: entry.caption.clone(),
                         likes: state.likes,
@@ -738,7 +755,7 @@ impl eframe::App for Westfolk {
             Some(Nav::Home) => self.shell.screen = Screen::Feed,
             Some(Nav::Create) => {
                 let key = WorldSeed::random().key();
-                self.editor = Some(VideoParams::from_key(&key));
+                self.editor = Some(EditorState::from_params(VideoParams::from_key(&key)));
                 self.editor_started = 0.0;
                 self.shell.screen = Screen::Editor;
             }

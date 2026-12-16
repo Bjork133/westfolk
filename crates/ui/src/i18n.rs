@@ -126,6 +126,9 @@ pub enum Text {
     NotifComment,
     NotifFollow,
     InboxEmpty,
+    Opacity,
+    Layer,
+    RemoveLayer,
 }
 
 /// Подпись темы генератора.
@@ -425,6 +428,18 @@ pub fn tr(lang: Lang, key: Text) -> &'static str {
         Text::InboxEmpty => match lang {
             Lang::Ru => "Пока тихо. Опубликуй видео — начнут реагировать.",
             Lang::En => "Quiet so far. Publish a video and they will react.",
+        },
+        Text::Opacity => match lang {
+            Lang::Ru => "Прозрачность",
+            Lang::En => "Opacity",
+        },
+        Text::Layer => match lang {
+            Lang::Ru => "Слой",
+            Lang::En => "Layer",
+        },
+        Text::RemoveLayer => match lang {
+            Lang::Ru => "Удалить слой",
+            Lang::En => "Remove layer",
         },
     }
 }

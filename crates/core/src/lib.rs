@@ -4,12 +4,14 @@
 //! `sound_key`. Никаких случайных источников в рантайме — только чистые функции
 //! от ключа, чтобы один и тот же мир воспроизводился на любой машине.
 
+pub mod composition;
 pub mod content;
 mod key;
 pub mod settings;
 pub mod sound;
 pub mod text;
 
+pub use composition::{Composition, Layer, MAX_LAYERS};
 pub use content::Rng;
 pub use content::{ContentType, NoiseParams, Palette, VideoParams};
 pub use key::{Key, KeyError};
