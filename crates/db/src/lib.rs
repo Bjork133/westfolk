@@ -19,7 +19,7 @@ const META_EPOCH: &str = "epoch";
 const SETTING_N_ACTIVE: &str = "n_active";
 const SETTING_KEY_PERIOD: &str = "key_period_secs";
 const SETTING_TASTE: &str = "taste";
-const SETTING_ALPHABETS: &str = "alphabets";
+const SETTING_ENGLISH: &str = "english_chance";
 const SETTING_LANG: &str = "lang";
 const SETTING_SMOOTHNESS: &str = "smoothness";
 const SETTING_VOLUME: &str = "volume";
@@ -119,9 +119,9 @@ impl Db {
                 .setting(SETTING_KEY_PERIOD)?
                 .unwrap_or(defaults.key_period_secs),
             taste: self.setting(SETTING_TASTE)?.unwrap_or(defaults.taste),
-            alphabets: self
-                .setting(SETTING_ALPHABETS)?
-                .unwrap_or(defaults.alphabets),
+            english_chance: self
+                .setting(SETTING_ENGLISH)?
+                .unwrap_or(defaults.english_chance),
             lang: self.setting(SETTING_LANG)?.unwrap_or(defaults.lang),
             smoothness: self
                 .setting(SETTING_SMOOTHNESS)?
@@ -142,8 +142,8 @@ impl Db {
             ),
             (SETTING_TASTE, serde_json::to_string(&settings.taste)?),
             (
-                SETTING_ALPHABETS,
-                serde_json::to_string(&settings.alphabets)?,
+                SETTING_ENGLISH,
+                serde_json::to_string(&settings.english_chance)?,
             ),
             (SETTING_LANG, serde_json::to_string(&settings.lang)?),
             (
@@ -720,7 +720,7 @@ impl From<World> for WorldSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use westfolk_core::{Alphabets, LangPref, TastePoint};
+    use westfolk_core::{LangPref, TastePoint};
 
     fn temp_db(tag: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
@@ -794,13 +794,13 @@ mod tests {
             n_active: 25,
             key_period_secs: 3600,
             taste: TastePoint { x: 0.9, y: 0.1 },
-            alphabets: Alphabets { ru: 1.0, en: 3.0 },
+            english_chance: 0.25,
             lang: LangPref::Ru,
             smoothness: 0.9,
             volume: 0.4,
         };
         let saved = db.save_settings(&wanted).expect("сохраняются");
-        assert!((saved.alphabets.ru - 0.25).abs() < 1e-6);
+        assert!((saved.english_chance - 0.25).abs() < 1e-6);
         assert_eq!(db.settings().expect("читаются"), saved);
     }
 

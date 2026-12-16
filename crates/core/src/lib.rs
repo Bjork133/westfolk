@@ -13,7 +13,7 @@ pub mod text;
 pub use content::Rng;
 pub use content::{ContentType, NoiseParams, Palette, VideoParams};
 pub use key::{Key, KeyError};
-pub use settings::{Alphabets, LangPref, Settings, TastePoint, Theme};
+pub use settings::{LangPref, Settings, TastePoint, Theme};
 pub use sound::SoundRecipe;
 
 use blake3::Hasher;

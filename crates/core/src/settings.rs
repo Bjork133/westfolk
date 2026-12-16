@@ -68,40 +68,6 @@ impl TastePoint {
     }
 }
 
-/// Смесь алфавитов вавилонского текста. Нормируется в сумму 1.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Alphabets {
-    pub ru: f32,
-    pub en: f32,
-}
-
-impl Default for Alphabets {
-    fn default() -> Self {
-        Self { ru: 0.5, en: 0.5 }
-    }
-}
-
-impl Alphabets {
-    pub fn normalized(self) -> Self {
-        let ru = self.ru.max(0.0);
-        let en = self.en.max(0.0);
-        let sum = ru + en;
-        if sum <= f32::EPSILON {
-            Self::default()
-        } else {
-            Self {
-                ru: ru / sum,
-                en: en / sum,
-            }
-        }
-    }
-
-    /// Вероятность того, что очередной символ — кириллица.
-    pub fn ru_chance(self) -> f32 {
-        self.normalized().ru
-    }
-}
-
 /// Язык интерфейса: авто по системе либо принудительно.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -119,7 +85,9 @@ pub struct Settings {
     /// Как часто автору выдаётся новый видеоключ.
     pub key_period_secs: u64,
     pub taste: TastePoint,
-    pub alphabets: Alphabets,
+    /// Вероятность, что строка бота (ник, подпись, коммент) будет на английском.
+    /// Язык выбирается один раз на строку, внутри строки смеси нет.
+    pub english_chance: f32,
     pub lang: LangPref,
     /// Гладкость картинки: чем выше, тем меньше разброс цвета между соседними
     /// пикселями. Применяется при рендере, а не при выводе ключей.
@@ -134,7 +102,7 @@ impl Default for Settings {
             n_active: 10,
             key_period_secs: 6 * 60 * 60,
             taste: TastePoint::default(),
-            alphabets: Alphabets::default(),
+            english_chance: 0.5,
             lang: LangPref::Auto,
             smoothness: 0.5,
             volume: 0.7,
@@ -154,7 +122,7 @@ impl Settings {
             .key_period_secs
             .clamp(MIN_KEY_PERIOD_SECS, MAX_KEY_PERIOD_SECS);
         self.taste = self.taste.sanitized();
-        self.alphabets = self.alphabets.normalized();
+        self.english_chance = self.english_chance.clamp(0.0, 1.0);
         self.smoothness = self.smoothness.clamp(0.0, 1.0);
         self.volume = self.volume.clamp(0.0, 1.0);
         self
@@ -171,7 +139,7 @@ mod tests {
         assert_eq!(settings.n_active, 10);
         assert_eq!(settings.key_period_secs, 6 * 60 * 60);
         assert_eq!(settings.taste, TastePoint::default());
-        assert_eq!(settings.alphabets, Alphabets::default());
+        assert!((settings.english_chance - 0.5).abs() < 1e-6);
         assert_eq!(settings.lang, LangPref::Auto);
         assert!((settings.smoothness - 0.5).abs() < 1e-6);
         assert!((settings.volume - 0.7).abs() < 1e-6);
@@ -183,7 +151,7 @@ mod tests {
             n_active: 0,
             key_period_secs: 0,
             taste: TastePoint { x: 4.0, y: -2.0 },
-            alphabets: Alphabets { ru: -1.0, en: 0.0 },
+            english_chance: 2.0,
             lang: LangPref::Ru,
             smoothness: 2.5,
             volume: -1.0,
@@ -192,7 +160,7 @@ mod tests {
         assert_eq!(broken.n_active, 1);
         assert_eq!(broken.key_period_secs, MIN_KEY_PERIOD_SECS);
         assert_eq!(broken.taste, TastePoint { x: 1.0, y: 0.0 });
-        assert_eq!(broken.alphabets, Alphabets::default());
+        assert!((broken.english_chance - 1.0).abs() < 1e-6);
         assert!((broken.smoothness - 1.0).abs() < 1e-6);
         assert!((broken.volume - 0.0).abs() < 1e-6);
     }
@@ -219,13 +187,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn alphabets_normalize() {
-        let mixed = Alphabets { ru: 3.0, en: 1.0 }.normalized();
-        assert!((mixed.ru - 0.75).abs() < 1e-6);
-        assert!((mixed.en - 0.25).abs() < 1e-6);
-        assert!((mixed.ru_chance() - 0.75).abs() < 1e-6);
     }
 }

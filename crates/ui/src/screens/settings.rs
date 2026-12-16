@@ -96,6 +96,21 @@ pub fn show(
                 .color(theme.text_dim),
         );
 
+        ui.add_space(6.0);
+        row(ui, theme, tr(lang, Text::EnglishChance), |ui| {
+            let mut percent = (settings.english_chance * 100.0).round();
+            let response = ui.add(
+                egui::DragValue::new(&mut percent)
+                    .range(0.0..=100.0)
+                    .speed(1.0)
+                    .max_decimals(0),
+            );
+            if response.changed() {
+                settings.english_chance = percent / 100.0;
+                changed = true;
+            }
+        });
+
         ui.add_space(24.0);
         row(ui, theme, tr(lang, Text::Volume), |ui| {
             changed |= ui

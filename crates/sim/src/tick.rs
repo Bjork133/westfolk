@@ -65,7 +65,7 @@ pub fn tick(db: &Db, settings: &Settings, epoch: i64, now: i64) -> Result<TickRe
 
             if db.video_id_by_key(&key_hex)?.is_none() {
                 let params = VideoParams::from_key(&key);
-                let caption = text::caption(&key, settings.alphabets);
+                let caption = text::caption(&key, settings.english_chance);
                 let params_json = serde_json::to_string(&params)?;
 
                 let video_id = db.ensure_video(&NewVideo {

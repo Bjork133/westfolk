@@ -51,7 +51,7 @@ pub fn materialize(db: &Db, seed: &WorldSeed, settings: &Settings) -> Result<(),
     let mut authors: Vec<(Key, i64)> = Vec::with_capacity(BOOTSTRAP_AUTHORS as usize);
     for ticket in 0..BOOTSTRAP_AUTHORS {
         let author = author_key(seed, ticket);
-        let name = text::author_name(&author, settings.alphabets);
+        let name = text::author_name(&author, settings.english_chance);
         let author_id = db.ensure_author(&author.to_hex(), &name, "feed", now)?;
         authors.push((author, author_id));
     }
@@ -60,7 +60,7 @@ pub fn materialize(db: &Db, seed: &WorldSeed, settings: &Settings) -> Result<(),
         for slot in 0..BOOTSTRAP_VIDEOS {
             let key = video_key(author, 0, slot);
             let params = VideoParams::from_key(&key);
-            let caption = text::caption(&key, settings.alphabets);
+            let caption = text::caption(&key, settings.english_chance);
             let params_json = serde_json::to_string(&params)?;
             let created_at = now - (ticket as i64 * 137 + slot as i64 * 41);
 
@@ -112,7 +112,10 @@ pub(crate) fn seed_engagement(
     for index in 0..comments {
         let (_, author_id) = authors[(rng.next_u64() as usize) % authors.len()];
         let tag = format!("comment:{index}");
-        let body = text::caption(&child_key(video_key, tag.as_bytes()), settings.alphabets);
+        let body = text::caption(
+            &child_key(video_key, tag.as_bytes()),
+            settings.english_chance,
+        );
         db.add_comment(video_id, author_id, &body)?;
     }
     Ok(())
@@ -149,7 +152,7 @@ pub fn feed(db: &Db, settings: &Settings, limit: u32) -> Result<Vec<FeedEntry>, 
             let base = taste_weight(settings, params.theme).max(0.02);
             let score = base * (0.6 + jitter(&video.video_key) * 0.8);
             let sound = child_key(&Key::from_hex(&video.video_key).ok()?, b"sound");
-            let sound_name = text::sound_name(&sound, settings.alphabets);
+            let sound_name = text::sound_name(&sound, settings.english_chance);
             Some((
                 score,
                 FeedEntry {

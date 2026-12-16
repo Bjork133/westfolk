@@ -97,6 +97,7 @@ pub enum Text {
     Subscribed,
     Saved,
     NoVideos,
+    EnglishChance,
 }
 
 /// Подпись темы генератора.
@@ -280,6 +281,10 @@ pub fn tr(lang: Lang, key: Text) -> &'static str {
         Text::NoVideos => match lang {
             Lang::Ru => "Здесь пока пусто",
             Lang::En => "Nothing here yet",
+        },
+        Text::EnglishChance => match lang {
+            Lang::Ru => "Шанс английского, %",
+            Lang::En => "English chance, %",
         },
     }
 }
