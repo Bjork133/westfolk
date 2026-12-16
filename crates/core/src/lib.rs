@@ -4,9 +4,11 @@
 //! `sound_key`. Никаких случайных источников в рантайме — только чистые функции
 //! от ключа, чтобы один и тот же мир воспроизводился на любой машине.
 
+pub mod content;
 mod key;
 pub mod settings;
 
+pub use content::{ContentType, NoiseParams, Palette, VideoParams};
 pub use key::{Key, KeyError};
 pub use settings::{Alphabets, LangPref, Settings, TastePoint, Theme};
 

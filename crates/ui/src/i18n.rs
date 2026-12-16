@@ -84,6 +84,16 @@ pub enum Text {
     Morph,
 }
 
+/// Подпись темы генератора.
+pub fn theme_text(theme: westfolk_core::Theme) -> Text {
+    match theme {
+        westfolk_core::Theme::Geometry => Text::Geometry,
+        westfolk_core::Theme::Fractals => Text::Fractals,
+        westfolk_core::Theme::Noise => Text::Noise,
+        westfolk_core::Theme::Morph => Text::Morph,
+    }
+}
+
 pub fn tr(lang: Lang, key: Text) -> &'static str {
     match key {
         Text::ForYou => match lang {

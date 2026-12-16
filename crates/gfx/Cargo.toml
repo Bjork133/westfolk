@@ -6,3 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "GPU-рендер контента westfolk: генераторы, оффскрин-кадры, экспорт"
+
+[dependencies]
+westfolk-core.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+
+[dev-dependencies]
+pollster = "0.4"

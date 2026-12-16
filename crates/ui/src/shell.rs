@@ -8,6 +8,7 @@ use westfolk_core::Settings;
 
 use crate::i18n::{self, Lang, Text, tr};
 use crate::screens;
+use crate::screens::Preview;
 use crate::theme::{self, Theme};
 use crate::widgets;
 
@@ -61,6 +62,7 @@ pub fn show(
     settings: &mut Settings,
     seed_hex: &str,
     epoch: i64,
+    preview: Option<Preview>,
 ) -> bool {
     let theme = theme::DARK;
     let lang = i18n::resolve(settings.lang);
@@ -84,7 +86,7 @@ pub fn show(
     }
 
     egui::CentralPanel::default().show(ui, |ui| match shell.screen {
-        Screen::Feed => screens::feed::show(ui, &theme, lang),
+        Screen::Feed => screens::feed::show(ui, &theme, lang, preview),
         Screen::Settings => {
             changed = screens::settings::show(ui, &theme, lang, settings, seed_hex, epoch);
         }

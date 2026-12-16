@@ -10,6 +10,7 @@ description = "Бинарь westfolk: окно, цикл событий, свя�
 [dependencies]
 westfolk-core.workspace = true
 westfolk-db.workspace = true
+westfolk-gfx.workspace = true
 westfolk-ui.workspace = true
 eframe.workspace = true
 egui.workspace = true
