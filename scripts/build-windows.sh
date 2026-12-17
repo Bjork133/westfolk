@@ -10,6 +10,9 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# Кросс-таргет живёт в rustup; системный rustc его не знает.
+export PATH="$HOME/.cargo/bin:$PATH"
+
 if ! command -v cargo-xwin >/dev/null 2>&1; then
     echo "нет cargo-xwin: cargo install cargo-xwin --locked" >&2
     exit 1

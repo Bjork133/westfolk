@@ -25,6 +25,15 @@ Windows SDK и CRT.
 ./scripts/build-windows.sh
 ```
 
+Важно: сборка должна идти через rustup-тулчейн. Если `cargo` в PATH — системный
+пакет, он не увидит Windows-таргет; скрипт сам добавляет `~/.cargo/bin` впереди
+PATH, а при ручном запуске нужно то же самое:
+
+```bash
+PATH="$HOME/.cargo/bin:$PATH" cargo xwin build --release -p westfolk-app \
+  --target x86_64-pc-windows-msvc
+```
+
 Бинарь: `target/x86_64-pc-windows-msvc/release/westfolk.exe`.
 
 ## Что нужно на самой Windows-машине
