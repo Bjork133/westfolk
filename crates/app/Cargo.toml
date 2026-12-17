@@ -21,3 +21,7 @@ egui.workspace = true
 [[bin]]
 name = "westfolk"
 path = "src/main.rs"
+
+# Wayland и X11 нужны только на Linux; на Windows эти фичи не запрашиваем.
+[target.'cfg(unix)'.dependencies]
+eframe = { workspace = true, features = ["wayland", "x11"] }
